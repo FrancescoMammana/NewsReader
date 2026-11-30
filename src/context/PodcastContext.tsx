@@ -125,10 +125,19 @@ export const PodcastProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
   const podcastBusyRef = useRef(false);
 
+  const lastPayloadSigRef = useRef<string | null>(null);
+  const initialSyncedRef = useRef(false);
+
   const applyServerPayload = useCallback((payload: AiSettingsPayload) => {
+    initialSyncedRef.current = true;
+    const sig = JSON.stringify(payload);
+    if (lastPayloadSigRef.current === sig) {
+      return;
+    }
+    lastPayloadSigRef.current = sig;
     setAiSettings(payload);
     storage.saveAiSettings(payload.stored);
-    setPodcastAvailable(payload.available);
+    setPodcastAvailable((prev) => (prev === payload.available ? prev : payload.available));
     storage.savePodcastAvailable(payload.available);
   }, []);
 
@@ -165,7 +174,7 @@ export const PodcastProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (payload) return payload.available;
     try {
       const available = await fetchPodcastStatus();
-      setPodcastAvailable(available);
+      setPodcastAvailable((prev) => (prev === available ? prev : available));
       storage.savePodcastAvailable(available);
       return available;
     } catch {
@@ -199,7 +208,7 @@ export const PodcastProvider: React.FC<{ children: React.ReactNode }> = ({ child
       try {
         const available = await fetchPodcastStatus();
         if (active) {
-          setPodcastAvailable(available);
+          setPodcastAvailable((prev) => (prev === available ? prev : available));
           storage.savePodcastAvailable(available);
         }
       } catch {
@@ -210,11 +219,11 @@ export const PodcastProvider: React.FC<{ children: React.ReactNode }> = ({ child
     void runSync();
 
     const timer1 = setTimeout(() => {
-      if (active) void runSync();
+      if (active && !initialSyncedRef.current) void runSync();
     }, 2500);
 
     const timer2 = setTimeout(() => {
-      if (active) void runSync();
+      if (active && !initialSyncedRef.current) void runSync();
     }, 6000);
 
     const handleRecheck = () => {

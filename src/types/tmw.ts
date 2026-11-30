@@ -4,8 +4,7 @@ export type BuiltinStoryType =
   | 'estero'
   | 'serieB'
   | 'editoriale'
-  | 'favorites'
-  | 'search';
+  | 'favorites';
 export type StoryType = BuiltinStoryType | string;
 
 export type FeedKind = 'tmw' | 'rss';
@@ -146,15 +145,6 @@ export interface WebPreviewInfo {
   description?: string;
   image?: string;
   icon?: string;
-}
-
-export interface SearchParams {
-  query: string;
-  page: number;
-  sorted: boolean;
-  exactMatch: boolean;
-  startTime: number | null; // ms epoch
-  endTime: number | null; // ms epoch
 }
 
 export interface Preferences {

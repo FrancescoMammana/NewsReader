@@ -28,6 +28,11 @@ interface AppContextValue {
 
   activeTab: StoryType | 'profile';
   setActiveTab: (tab: StoryType | 'profile') => void;
+  searchOpen: boolean;
+  searchQuery: string;
+  setSearchQuery: React.Dispatch<React.SetStateAction<string>>;
+  toggleSearch: () => void;
+  closeSearch: () => void;
 
   // Configured feeds (TMW + RSS/Atom)
   addCustomFeed: (label: string, url: string) => Promise<boolean>;
@@ -38,7 +43,7 @@ interface AppContextValue {
   // Stories & Offline Cache
   feeds: FeedMap;
   ensureFeedLoaded: (type: StoryType) => void;
-  refreshFeed: (type: StoryType) => Promise<void>;
+  refreshFeed: (type: StoryType, options?: { silent?: boolean }) => Promise<void>;
   loadMoreFeed: (type: StoryType) => Promise<void>;
   readStoryIds: Set<number>;
   markStoryRead: (story: Story) => void;
@@ -153,6 +158,11 @@ export function useApp(): AppContextValue {
       isDarkActive,
       activeTab: nav.activeTab,
       setActiveTab: nav.setActiveTab,
+      searchOpen: nav.searchOpen,
+      searchQuery: nav.searchQuery,
+      setSearchQuery: nav.setSearchQuery,
+      toggleSearch: nav.toggleSearch,
+      closeSearch: nav.closeSearch,
       addCustomFeed: feedsCtx.addCustomFeed,
       removeFeed: feedsCtx.removeFeed,
       restoreDefaultTmwFeeds: feedsCtx.restoreDefaultTmwFeeds,

@@ -28,6 +28,7 @@ export interface FeedBucket {
   stories: Story[];
   nextStart: number | null;
   loading: boolean;
+  refreshing?: boolean;
   loadingMore: boolean;
   error: string | null;
 }
@@ -36,11 +37,27 @@ export const EMPTY_FEED_BUCKET: FeedBucket = {
   stories: [],
   nextStart: 0,
   loading: false,
+  refreshing: false,
   loadingMore: false,
   error: null,
 };
 
 export type FeedMap = Record<string, FeedBucket>;
+
+function areFeedStoriesSame(a: Story[], b: Story[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (
+      a[i].id !== b[i].id ||
+      a[i].title !== b[i].title ||
+      a[i].time !== b[i].time ||
+      a[i].subtitle !== b[i].subtitle
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 function createInitialFeeds(tabIds: StoryType[]): FeedMap {
   const map: FeedMap = {};
@@ -58,7 +75,7 @@ export interface FeedsContextValue {
   restoreDefaultTmwFeeds: () => void;
   getFeedLabel: (id: StoryType) => string;
   ensureFeedLoaded: (type: StoryType) => void;
-  refreshFeed: (type: StoryType) => Promise<void>;
+  refreshFeed: (type: StoryType, options?: { silent?: boolean }) => Promise<void>;
   loadMoreFeed: (type: StoryType) => Promise<void>;
 }
 
@@ -79,6 +96,7 @@ export const FeedsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   configuredFeedsRef.current = preferences.configuredFeeds;
   const tabOrderRef = useRef(preferences.tabOrder);
   tabOrderRef.current = preferences.tabOrder;
+  const inFlightRefreshRef = useRef<Set<string>>(new Set());
 
   const getFeedLabel = useCallback(
     (id: StoryType): string => {
@@ -105,6 +123,7 @@ export const FeedsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       const queue = [...targets];
       const workerCount = Math.min(4, queue.length);
+      let wroteAny = false;
 
       const runWorker = async () => {
         while (queue.length > 0) {
@@ -118,19 +137,25 @@ export const FeedsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                   { ...existing, id: story.id, url: story.url || existing.url },
                   favIdSetRef.current,
                 );
+                wroteAny = true;
               }
               continue;
             }
             if (!story.url) {
-              if (story.text) await offlineDb.saveArticle(story, favIdSetRef.current);
+              if (story.text) {
+                await offlineDb.saveArticle(story, favIdSetRef.current);
+                wroteAny = true;
+              }
               continue;
             }
             const full = await fetchTmwArticle(story.url).catch(() => null);
             if (full) {
               const merged = mergeFullArticle(story, full);
               await offlineDb.saveArticle(merged, favIdSetRef.current);
+              wroteAny = true;
             } else if (story.text) {
               await offlineDb.saveArticle(story, favIdSetRef.current);
+              wroteAny = true;
             }
           } catch {
             // Ignore individual prefetch failure
@@ -139,7 +164,9 @@ export const FeedsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       };
 
       await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
-      await refreshOfflineIds();
+      if (wroteAny) {
+        await refreshOfflineIds();
+      }
     },
     [favIdSetRef, refreshOfflineIds],
   );
@@ -162,91 +189,164 @@ export const FeedsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const refreshFeed = useCallback(
-    async (type: StoryType) => {
+    async (type: StoryType, options?: { silent?: boolean }) => {
+      if (inFlightRefreshRef.current.has(type)) return;
+      inFlightRefreshRef.current.add(type);
+
+      const silent = Boolean(options?.silent);
       const deviceOffline = typeof navigator !== 'undefined' && !navigator.onLine;
-
-      if (deviceOffline) {
-        const cached = await offlineDb.getFeedStories(type);
-        setFeeds((prev) => ({
-          ...prev,
-          [type]: {
-            stories: applyKeywordFilter(cached),
-            nextStart: null,
-            loading: false,
-            loadingMore: false,
-            error:
-              cached.length === 0
-                ? 'Sei offline e non ci sono articoli salvati per questa sezione.'
-                : null,
-          },
-        }));
-        return;
-      }
-
-      setFeeds((prev) => ({
-        ...prev,
-        [type]: { ...(prev[type] ?? EMPTY_FEED_BUCKET), loading: true, error: null },
-      }));
+      let hasLocalStories = (feedsRef.current[type]?.stories.length ?? 0) > 0;
 
       try {
-        let result: { stories: Story[]; nextStart: number | null; feedTitle?: string };
-        try {
-          result = await fetchFeedByKey(type, 0);
-        } catch (firstErr) {
-          if (typeof navigator !== 'undefined' && !navigator.onLine) {
-            throw firstErr;
+        if (!hasLocalStories) {
+          const cached = await offlineDb.getFeedStories(type);
+          if (cached.length > 0) {
+            hasLocalStories = true;
+            setFeeds((prev) => ({
+              ...prev,
+              [type]: {
+                stories: applyKeywordFilter(cached),
+                nextStart: null,
+                loading: false,
+                refreshing: !deviceOffline && !silent,
+                loadingMore: false,
+                error: null,
+              },
+            }));
           }
-          await new Promise((resolve) => setTimeout(resolve, 2000));
-          result = await fetchFeedByKey(type, 0);
         }
 
-        const { stories, nextStart } = result;
-        void offlineDb.saveFeedStories(type, stories);
-        void prefetchTabArticles(stories, 15);
+        if (deviceOffline) {
+          if (!hasLocalStories) {
+            setFeeds((prev) => ({
+              ...prev,
+              [type]: {
+                stories: [],
+                nextStart: null,
+                loading: false,
+                refreshing: false,
+                loadingMore: false,
+                error: 'Sei offline e non ci sono articoli salvati per questa sezione.',
+              },
+            }));
+          }
+          return;
+        }
 
-        setFeeds((prev) => ({
-          ...prev,
-          [type]: {
-            stories: applyKeywordFilter(stories),
-            nextStart,
-            loading: false,
-            loadingMore: false,
-            error: null,
-          },
-        }));
-      } catch (err) {
-        const cached = await offlineDb.getFeedStories(type);
-        if (cached.length > 0) {
+        if (!hasLocalStories) {
           setFeeds((prev) => ({
             ...prev,
             [type]: {
-              stories: applyKeywordFilter(cached),
-              nextStart: null,
-              loading: false,
-              loadingMore: false,
+              ...(prev[type] ?? EMPTY_FEED_BUCKET),
+              loading: true,
+              refreshing: false,
               error: null,
             },
           }));
-          const isOnline = typeof navigator === 'undefined' || navigator.onLine;
-          showToast(
-            isOnline
-              ? 'Server o feed momentaneamente non raggiungibile: mostrati gli articoli in cache'
-              : 'Connessione assente: mostrati gli articoli in cache',
-          );
-        } else {
-          const msg =
-            err instanceof Error && err.message
-              ? err.message
-              : 'Impossibile caricare il feed. Verifica la connessione.';
+        } else if (!silent) {
           setFeeds((prev) => ({
             ...prev,
             [type]: {
               ...(prev[type] ?? EMPTY_FEED_BUCKET),
               loading: false,
-              error: msg,
+              refreshing: true,
+              error: null,
             },
           }));
         }
+
+        try {
+          let result: { stories: Story[]; nextStart: number | null; feedTitle?: string };
+          try {
+            result = await fetchFeedByKey(type, 0);
+          } catch (firstErr) {
+            if (typeof navigator !== 'undefined' && !navigator.onLine) {
+              throw firstErr;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+            result = await fetchFeedByKey(type, 0);
+          }
+
+          const { stories, nextStart } = result;
+          void offlineDb.saveFeedStories(type, stories);
+          void prefetchTabArticles(stories, 15);
+
+          const filteredNext = applyKeywordFilter(stories);
+          setFeeds((prev) => {
+            const cur = prev[type] ?? EMPTY_FEED_BUCKET;
+            if (
+              cur.stories.length > 0 &&
+              areFeedStoriesSame(cur.stories, filteredNext) &&
+              cur.nextStart === nextStart &&
+              !cur.loading &&
+              !cur.refreshing &&
+              cur.error === null
+            ) {
+              return prev;
+            }
+            return {
+              ...prev,
+              [type]: {
+                stories: filteredNext,
+                nextStart,
+                loading: false,
+                refreshing: false,
+                loadingMore: false,
+                error: null,
+              },
+            };
+          });
+        } catch (err) {
+          if (hasLocalStories) {
+            setFeeds((prev) => {
+              const cur = prev[type];
+              if (!cur || (!cur.loading && !cur.refreshing)) return prev;
+              return {
+                ...prev,
+                [type]: { ...cur, loading: false, refreshing: false },
+              };
+            });
+            if (!silent) {
+              const isOnline = typeof navigator === 'undefined' || navigator.onLine;
+              showToast(
+                isOnline
+                  ? 'Server o feed momentaneamente non raggiungibile: mostrati gli articoli in cache'
+                  : 'Connessione assente: mostrati gli articoli in cache',
+              );
+            }
+          } else {
+            const cached = await offlineDb.getFeedStories(type);
+            if (cached.length > 0) {
+              setFeeds((prev) => ({
+                ...prev,
+                [type]: {
+                  stories: applyKeywordFilter(cached),
+                  nextStart: null,
+                  loading: false,
+                  refreshing: false,
+                  loadingMore: false,
+                  error: null,
+                },
+              }));
+            } else {
+              const msg =
+                err instanceof Error && err.message
+                  ? err.message
+                  : 'Impossibile caricare il feed. Verifica la connessione.';
+              setFeeds((prev) => ({
+                ...prev,
+                [type]: {
+                  ...(prev[type] ?? EMPTY_FEED_BUCKET),
+                  loading: false,
+                  refreshing: false,
+                  error: msg,
+                },
+              }));
+            }
+          }
+        }
+      } finally {
+        inFlightRefreshRef.current.delete(type);
       }
     },
     [fetchFeedByKey, prefetchTabArticles, applyKeywordFilter, showToast],
@@ -365,8 +465,11 @@ export const FeedsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const ensureFeedLoaded = useCallback(
     (type: StoryType) => {
       const bucket = feedsRef.current[type];
-      if (!bucket || (bucket.stories.length === 0 && !bucket.loading && !bucket.error)) {
-        void refreshFeed(type);
+      if (
+        !bucket ||
+        (bucket.stories.length === 0 && !bucket.loading && !bucket.refreshing && !bucket.error)
+      ) {
+        void refreshFeed(type, { silent: true });
       }
     },
     [refreshFeed],

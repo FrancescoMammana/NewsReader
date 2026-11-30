@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Headphones, Loader2, RefreshCw, WifiOff, X } from 'lucide-react';
 import type { Story, StoryType } from '../types/tmw';
 import { EMPTY_FEED_BUCKET, useApp } from '../context/AppContext';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
 import { useScrollRestoration } from '../hooks/useScrollRestoration';
+import { filterStoriesInMemory } from '../utils/formatting';
 import { StoryTile } from './StoryTile';
 
 interface StoriesFeedProps {
@@ -33,6 +34,8 @@ export const StoriesFeed: React.FC<StoriesFeedProps> = ({ storyType, isVisible =
     podcastError,
     dismissPodcastError,
     generateFeedPodcast,
+    searchQuery,
+    setSearchQuery,
   } = useApp();
   const isOnline = useOnlineStatus();
   const isGeneratingThisPodcast = podcastGeneratingForFeed === storyType;
@@ -56,13 +59,17 @@ export const StoriesFeed: React.FC<StoriesFeedProps> = ({ storyType, isVisible =
     openItem({ item: story });
   };
 
+  const isRefreshingBannerVisible = Boolean(bucket.refreshing) && bucket.stories.length > 0;
+  const isBusy = bucket.loading || Boolean(bucket.refreshing);
+  const trimmedQuery = searchQuery.trim();
+
   const handleScroll = () => {
     const el = scrollRef.current;
-    if (!el || !isVisible || el.clientHeight === 0) return;
+    if (!el || !isVisible || el.clientHeight === 0 || trimmedQuery.length > 0) return;
     if (
       !preferences.isManualPaginationEnabled &&
       !bucket.loadingMore &&
-      !bucket.loading &&
+      !isBusy &&
       bucket.nextStart !== null &&
       el.scrollHeight - el.scrollTop - el.clientHeight < 280
     ) {
@@ -72,7 +79,7 @@ export const StoriesFeed: React.FC<StoriesFeedProps> = ({ storyType, isVisible =
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     const el = scrollRef.current;
-    if (!el || el.scrollTop > 5 || bucket.loading || e.touches.length !== 1) {
+    if (!el || el.scrollTop > 5 || isBusy || e.touches.length !== 1) {
       touchStartYRef.current = null;
       pullDistanceRef.current = 0;
       return;
@@ -106,12 +113,25 @@ export const StoriesFeed: React.FC<StoriesFeedProps> = ({ storyType, isVisible =
     touchStartYRef.current = null;
     pullDistanceRef.current = 0;
     setPullDistance(0);
-    if (shouldRefresh && !bucket.loading) {
+    if (shouldRefresh && !isBusy) {
       void refreshFeed(storyType);
     }
   };
 
-  const visibleCount = bucket.stories.filter((s) => !s.hidden).length;
+  const unhiddenStories = useMemo(
+    () => bucket.stories.filter((s) => !s.hidden),
+    [bucket.stories],
+  );
+  const filteredStories = useMemo(
+    () => (trimmedQuery ? filterStoriesInMemory(unhiddenStories, trimmedQuery) : unhiddenStories),
+    [unhiddenStories, trimmedQuery],
+  );
+  const filteredPinnedStories = useMemo(
+    () => (trimmedQuery ? filterStoriesInMemory(pinnedStories, trimmedQuery) : pinnedStories),
+    [pinnedStories, trimmedQuery],
+  );
+  const visibleCount = filteredStories.length;
+  const totalCount = unhiddenStories.length;
 
   return (
     <div className="flex flex-col h-full">
@@ -124,12 +144,14 @@ export const StoriesFeed: React.FC<StoriesFeedProps> = ({ storyType, isVisible =
 
       {/* Feed Action Bar */}
       <div className="px-3.5 py-1.5 border-b border-neutral-200/70 dark:border-neutral-800/80 flex items-center justify-between gap-2 text-xs text-neutral-500">
-        <span className="tabular-nums truncate">{visibleCount} articoli</span>
+        <span className="tabular-nums truncate">
+          {trimmedQuery ? `${visibleCount} su ${totalCount} articoli` : `${totalCount} articoli`}
+        </span>
         <div className="flex items-center gap-3 shrink-0">
           {podcastAvailable && (
             <button
               type="button"
-              disabled={isAnyPodcastGenerating || visibleCount === 0}
+              disabled={isAnyPodcastGenerating || totalCount === 0}
               onClick={() => void generateFeedPodcast(storyType)}
               title="Ascolta il podcast AI in italiano degli ultimi articoli"
               className="flex items-center gap-1 hover:text-neutral-900 dark:hover:text-neutral-100 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0 font-medium"
@@ -155,7 +177,7 @@ export const StoriesFeed: React.FC<StoriesFeedProps> = ({ storyType, isVisible =
             className="flex items-center gap-1 hover:text-neutral-900 dark:hover:text-neutral-100 cursor-pointer shrink-0"
             style={{ color: accentHex }}
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${bucket.loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${isBusy ? 'animate-spin' : ''}`} />
             <span>Aggiorna</span>
           </button>
         </div>
@@ -210,16 +232,16 @@ export const StoriesFeed: React.FC<StoriesFeedProps> = ({ storyType, isVisible =
           </div>
         )}
 
-        {bucket.loading && bucket.stories.length > 0 && (
+        {isRefreshingBannerVisible && (
           <div className="py-2.5 px-3 border-b border-neutral-200/70 dark:border-neutral-800/80 bg-neutral-50 dark:bg-neutral-900/50 flex items-center justify-center gap-2 text-xs text-neutral-600 dark:text-neutral-300">
             <RefreshCw className="w-3.5 h-3.5 animate-spin" style={{ color: accentHex }} />
             <span>Aggiornamento articoli in corso...</span>
           </div>
         )}
         {/* Pinned Stories */}
-        {pinnedStories.length > 0 && (
+        {filteredPinnedStories.length > 0 && (
           <div className="border-b-2" style={{ borderBottomColor: accentHex }}>
-            {pinnedStories.map((story) => (
+            {filteredPinnedStories.map((story) => (
               <div key={`pin-${story.id}`} className="relative">
                 <StoryTile
                   story={story}
@@ -270,7 +292,27 @@ export const StoriesFeed: React.FC<StoriesFeedProps> = ({ storyType, isVisible =
         )}
 
         {/* Feed Stories */}
-        {bucket.stories.map((story) => (
+        {!bucket.loading &&
+          !bucket.error &&
+          trimmedQuery.length > 0 &&
+          filteredStories.length === 0 &&
+          filteredPinnedStories.length === 0 && (
+            <div className="py-16 px-6 text-center space-y-3">
+              <p className="text-sm text-neutral-500">
+                Nessun articolo trovato per "{trimmedQuery}" in questa fonte.
+              </p>
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="px-4 py-1.5 rounded-lg text-white text-xs font-medium cursor-pointer"
+                style={{ backgroundColor: accentHex }}
+              >
+                Mostra tutti
+              </button>
+            </div>
+          )}
+
+        {filteredStories.map((story) => (
           <StoryTile
             key={story.id}
             story={story}
@@ -290,7 +332,7 @@ export const StoriesFeed: React.FC<StoriesFeedProps> = ({ storyType, isVisible =
         ))}
 
         {/* Pagination */}
-        {bucket.stories.length > 0 && bucket.nextStart !== null && isOnline && (
+        {!trimmedQuery && bucket.stories.length > 0 && bucket.nextStart !== null && isOnline && (
           <div className="py-5 text-center">
             <button
               type="button"

@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Heart, Moon, Newspaper, Plus, Search, SlidersHorizontal, Sun } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Heart, Moon, Newspaper, Plus, Search, SlidersHorizontal, Sun, X } from 'lucide-react';
 import { type FontOption } from './types/tmw';
 import { useApp } from './context/AppContext';
 import { ItemView } from './components/ItemView';
@@ -11,7 +11,6 @@ import {
   ToastContainer,
 } from './components/Modals';
 import { ProfileView } from './components/ProfileView';
-import { SearchView } from './components/SearchView';
 import { FavoritesFeed } from './components/FavoritesFeed';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { PodcastPlayer } from './components/PodcastPlayer';
@@ -52,6 +51,11 @@ export const App: React.FC = () => {
     isDarkActive,
     activeTab,
     setActiveTab,
+    searchOpen,
+    searchQuery,
+    setSearchQuery,
+    toggleSearch,
+    closeSearch,
     getFeedLabel,
     selectedItemArgs,
     splitViewExpanded,
@@ -62,6 +66,16 @@ export const App: React.FC = () => {
   const [exportQrOpen, setExportQrOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [addRssOpen, setAddRssOpen] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const isSearchVisible = searchOpen && activeTab !== 'profile';
+
+  useEffect(() => {
+    if (isSearchVisible) {
+      const id = requestAnimationFrame(() => searchInputRef.current?.focus());
+      return () => cancelAnimationFrame(id);
+    }
+  }, [isSearchVisible]);
 
   useEffect(() => {
     document.documentElement.style.fontSize = `${16 * preferences.textScaleFactor}px`;
@@ -71,7 +85,6 @@ export const App: React.FC = () => {
     if (
       activeTab !== 'profile' &&
       activeTab !== 'favorites' &&
-      activeTab !== 'search' &&
       !preferences.tabOrder.includes(activeTab)
     ) {
       setActiveTab(preferences.tabOrder[0] || 'profile');
@@ -134,15 +147,16 @@ export const App: React.FC = () => {
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setActiveTab('search')}
-                    title="Ricerca"
-                    aria-label="Ricerca"
+                    onClick={toggleSearch}
+                    title={isSearchVisible ? 'Chiudi ricerca' : 'Cerca nella fonte attiva'}
+                    aria-label={isSearchVisible ? 'Chiudi ricerca' : 'Cerca nella fonte attiva'}
+                    aria-expanded={isSearchVisible}
                     className={`h-8 w-8 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
-                      activeTab === 'search'
+                      isSearchVisible
                         ? 'text-white'
                         : 'bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-200'
                     }`}
-                    style={activeTab === 'search' ? { backgroundColor: accentHex, color: '#ffffff' } : undefined}
+                    style={isSearchVisible ? { backgroundColor: accentHex, color: '#ffffff' } : undefined}
                   >
                     <Search className="w-4 h-4" />
                   </button>
@@ -219,6 +233,45 @@ export const App: React.FC = () => {
                   );
                 })}
               </nav>
+
+              {isSearchVisible && (
+                <div className="flex items-center gap-1.5 pt-0.5">
+                  <div className="relative flex-1 min-w-0">
+                    <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400 pointer-events-none" />
+                    <input
+                      ref={searchInputRef}
+                      type="text"
+                      inputMode="search"
+                      enterKeyHint="search"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.preventDefault();
+                          closeSearch();
+                        }
+                      }}
+                      placeholder={
+                        activeTab === 'favorites'
+                          ? 'Filtra nei preferiti...'
+                          : `Filtra in ${getFeedLabel(activeTab)}...`
+                      }
+                      aria-label="Filtra articoli della fonte corrente"
+                      className="w-full h-10 pl-9 pr-3 text-sm rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 focus:outline-none focus:ring-1"
+                      style={{ '--tw-ring-color': accentHex } as React.CSSProperties}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={closeSearch}
+                    aria-label="Chiudi ricerca"
+                    title="Chiudi ricerca"
+                    className="h-10 w-10 shrink-0 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-600 dark:text-neutral-300 flex items-center justify-center cursor-pointer transition-colors"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
             </div>
           </header>
 
@@ -232,8 +285,6 @@ export const App: React.FC = () => {
               />
             ) : activeTab === 'favorites' ? (
               <FavoritesFeed isVisible={showLeftPane} />
-            ) : activeTab === 'search' ? (
-              <SearchView isVisible={showLeftPane} />
             ) : preferences.tabOrder.length === 0 ? (
               <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-3">
                 <p className="text-sm font-medium text-neutral-700 dark:text-neutral-200">

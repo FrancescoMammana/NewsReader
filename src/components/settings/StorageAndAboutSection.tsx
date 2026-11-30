@@ -103,7 +103,7 @@ export const StorageAndAboutSection: React.FC<StorageAndAboutSectionProps> = ({
             <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed">
               Una Progressive Web Application (PWA) moderna e reattiva per aggregare, gestire e leggere
               qualsiasi feed RSS o Atom con supporto completo per la lettura offline, note personali,
-              ricerca avanzata, tipografia personalizzabile e podcast audio AI.
+              ricerca rapida nei feed, tipografia personalizzabile e podcast audio AI.
             </p>
             <div className="flex justify-end">
               <button

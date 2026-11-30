@@ -110,6 +110,23 @@ export function shouldHideByKeywords(item: Pick<Item, 'title' | 'text'>, keyword
   return keywords.some((kw) => kw && hay.includes(kw.toLowerCase()));
 }
 
+export function filterStoriesInMemory<T extends Pick<Story, 'title' | 'subtitle' | 'text'>>(
+  stories: T[],
+  query: string,
+): T[] {
+  const clean = query.trim().toLowerCase();
+  if (!clean) return stories;
+  const tokens = clean.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return stories;
+
+  return stories.filter((story) => {
+    const rawText = story.text || '';
+    const plainText = rawText.includes('<') ? rawText.replace(/<[^>]+>/g, ' ') : rawText;
+    const haystack = `${story.title || ''} ${story.subtitle || ''} ${plainText}`.toLowerCase();
+    return tokens.every((token) => haystack.includes(token));
+  });
+}
+
 const AUDIO_MIME_EXTENSIONS: Record<string, string> = {
   'audio/mpeg': '.mp3',
   'audio/mp3': '.mp3',

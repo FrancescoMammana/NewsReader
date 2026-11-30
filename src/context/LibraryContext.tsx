@@ -174,8 +174,14 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const refreshOfflineIds = useCallback(async () => {
     const { ids, urls } = await offlineDb.getOfflineArticleKeys();
-    setOfflineArticleIds(new Set(ids));
-    setOfflineArticleUrls(new Set(urls));
+    setOfflineArticleIds((prev) => {
+      if (prev.size === ids.length && ids.every((id) => prev.has(id))) return prev;
+      return new Set(ids);
+    });
+    setOfflineArticleUrls((prev) => {
+      if (prev.size === urls.length && urls.every((u) => prev.has(u))) return prev;
+      return new Set(urls);
+    });
   }, []);
 
   const isOfflineCached = useCallback(

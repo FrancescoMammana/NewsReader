@@ -170,34 +170,6 @@ export const offlineDb = {
     }
   },
 
-  async getAllFeedStories(): Promise<Story[]> {
-    const db = await openDb();
-    if (!db) return [];
-    try {
-      const tx = db.transaction(STORE_FEEDS, 'readonly');
-      const all = await reqToPromise(
-        tx.objectStore(STORE_FEEDS).getAll() as IDBRequest<FeedRecord[]>,
-      );
-      return all.flatMap((rec) => rec.stories ?? []);
-    } catch {
-      return [];
-    }
-  },
-
-  async getAllArticles(): Promise<Story[]> {
-    const db = await openDb();
-    if (!db) return [];
-    try {
-      const tx = db.transaction(STORE_ARTICLES, 'readonly');
-      const all = await reqToPromise(
-        tx.objectStore(STORE_ARTICLES).getAll() as IDBRequest<ArticleRecord[]>,
-      );
-      return all.map((rec) => rec.story);
-    } catch {
-      return [];
-    }
-  },
-
   async getOfflineArticleKeys(): Promise<{ ids: number[]; urls: string[] }> {
     const db = await openDb();
     if (!db) return { ids: [], urls: [] };

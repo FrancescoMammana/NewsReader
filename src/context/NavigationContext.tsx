@@ -15,6 +15,11 @@ const ACTIVE_TAB_SESSION_KEY = 'newsreader_active_tab_v1';
 export interface NavigationContextValue {
   activeTab: StoryType | 'profile';
   setActiveTab: React.Dispatch<React.SetStateAction<StoryType | 'profile'>>;
+  searchOpen: boolean;
+  searchQuery: string;
+  setSearchQuery: React.Dispatch<React.SetStateAction<string>>;
+  toggleSearch: () => void;
+  closeSearch: () => void;
   selectedItemArgs: ItemScreenArgs | null;
   itemHistoryStack: ItemScreenArgs[];
   splitViewExpanded: boolean;
@@ -39,7 +44,6 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         saved &&
         (saved === 'profile' ||
           saved === 'favorites' ||
-          saved === 'search' ||
           preferences.tabOrder.includes(saved))
       ) {
         return saved;
@@ -50,6 +54,9 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return preferences.tabOrder[0] || 'profile';
   });
 
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+
   useEffect(() => {
     try {
       sessionStorage.setItem(ACTIVE_TAB_SESSION_KEY, activeTab);
@@ -57,6 +64,24 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       // Ignore sessionStorage errors
     }
   }, [activeTab]);
+
+  const toggleSearch = useCallback(() => {
+    setSearchOpen((prev) => {
+      if (prev && activeTab !== 'profile') {
+        setSearchQuery('');
+        return false;
+      }
+      if (activeTab === 'profile') {
+        setActiveTab(preferences.tabOrder[0] || 'favorites');
+      }
+      return true;
+    });
+  }, [activeTab, preferences.tabOrder]);
+
+  const closeSearch = useCallback(() => {
+    setSearchOpen(false);
+    setSearchQuery('');
+  }, []);
 
   const [itemHistoryStack, setItemHistoryStack] = useState<ItemScreenArgs[]>([]);
   const [splitViewExpanded, setSplitViewExpanded] = useState(false);
@@ -71,11 +96,7 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (itemHistoryStack.length > 0) {
         setItemHistoryStack((prev) => prev.slice(0, -1));
         setSplitViewExpanded(false);
-      } else if (
-        activeTab === 'profile' ||
-        activeTab === 'favorites' ||
-        activeTab === 'search'
-      ) {
+      } else if (activeTab === 'profile' || activeTab === 'favorites') {
         setActiveTab(preferences.tabOrder[0] || 'latest');
       }
     };
@@ -124,6 +145,11 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     () => ({
       activeTab,
       setActiveTab,
+      searchOpen,
+      searchQuery,
+      setSearchQuery,
+      toggleSearch,
+      closeSearch,
       selectedItemArgs,
       itemHistoryStack,
       splitViewExpanded,
@@ -136,6 +162,10 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }),
     [
       activeTab,
+      searchOpen,
+      searchQuery,
+      toggleSearch,
+      closeSearch,
       selectedItemArgs,
       itemHistoryStack,
       splitViewExpanded,
