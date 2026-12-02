@@ -24,10 +24,6 @@ Keep API keys out of Git (`.env` is gitignored; `.env.example` provides the temp
 ```env
 GEMINI_API_KEY=
 OPENAI_API_KEY=
-
-# Optional environment overrides (fallback/override for non-customized model fields)
-TEXT_MODEL=
-AUDIO_MODEL=
 ```
 
 - **Provider Priority**: If `GEMINI_API_KEY` is set, the server always uses Google Gemini (`@google/genai`) and ignores `OPENAI_API_KEY`. Otherwise, `OPENAI_API_KEY` enables the OpenAI-compatible SDK (`openai`).
@@ -72,10 +68,6 @@ Non inserire mai le chiavi API su Git (`.env` è già ignorato da Git; `.env.exa
 ```env
 GEMINI_API_KEY=
 OPENAI_API_KEY=
-
-# Override opzionali via ambiente per i modelli (per campi non personalizzati in app)
-TEXT_MODEL=
-AUDIO_MODEL=
 ```
 
 - **Precedenza dei Provider**: Se `GEMINI_API_KEY` è valorizzata, il server usa esclusivamente Google Gemini (`@google/genai`) ignorando `OPENAI_API_KEY`. Se assente, `OPENAI_API_KEY` attiva il provider OpenAI-compatible tramite SDK ufficiale `openai`.
