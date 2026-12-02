@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo } from 'react';
+import React, { useMemo } from 'react';
 import type {
   AiRuntimeOverrides,
   AiSettingsPayload,
@@ -65,7 +65,7 @@ interface AppContextValue {
   toggleFav: (item: Item) => void;
   removeFav: (id: number) => void;
   clearFavs: () => void;
-  importFavIds: (ids: number[]) => void;
+  importFavItems: (items: Item[]) => void;
 
   filterKeywords: string[];
   addFilterKeyword: (kw: string) => void;
@@ -139,16 +139,7 @@ export function useApp(): AppContextValue {
   const feedsCtx = useFeeds();
   const podcast = usePodcast();
 
-  const { importFavIds: libraryImportFavIds } = library;
-  const { feedsRef } = feedsCtx;
-
-  const importFavIds = useCallback(
-    (ids: number[]) => {
-      const allFeedStories = Object.values(feedsRef.current).flatMap((b) => b.stories);
-      libraryImportFavIds(ids, allFeedStories);
-    },
-    [feedsRef, libraryImportFavIds],
-  );
+  const { importFavItems } = library;
 
   return useMemo<AppContextValue>(
     () => ({
@@ -188,7 +179,7 @@ export function useApp(): AppContextValue {
       toggleFav: library.toggleFav,
       removeFav: library.removeFav,
       clearFavs: library.clearFavs,
-      importFavIds,
+      importFavItems,
       filterKeywords: library.filterKeywords,
       addFilterKeyword: library.addFilterKeyword,
       removeFilterKeyword: library.removeFilterKeyword,
@@ -232,7 +223,6 @@ export function useApp(): AppContextValue {
       nav,
       feedsCtx,
       library,
-      importFavIds,
       toasts,
       showToast,
       dismissToast,

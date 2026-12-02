@@ -44,7 +44,7 @@ export interface LibraryContextValue {
   toggleFav: (item: Item) => void;
   removeFav: (id: number) => void;
   clearFavs: () => void;
-  importFavIds: (ids: number[], lookupStories?: Story[]) => void;
+  importFavItems: (items: Item[]) => void;
 
   offlineArticleCount: number;
   isOfflineCached: (id: number, url?: string) => boolean;
@@ -256,44 +256,32 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     showToast('All favorites have been removed.');
   }, [showToast]);
 
-  const importFavIds = useCallback(
-    (ids: number[], lookupStories: Story[] = []) => {
-      const clean = ids.filter((n) => Number.isFinite(n) && n > 0);
-      if (clean.length === 0) return;
+  const importFavItems = useCallback(
+    (incomingItems: Item[]) => {
+      const valid = incomingItems.filter((i) => i && typeof i.id === 'number' && i.id > 0);
+      if (valid.length === 0) {
+        showToast('Nessun articolo valido trovato nel file JSON.', { variant: 'error' });
+        return;
+      }
       const existingMap = new Map(favItems.map((i) => [i.id, i]));
-      const storyLookup = new Map(lookupStories.map((s) => [s.id, s]));
-
       const added: Item[] = [];
-      for (const id of clean) {
-        if (existingMap.has(id)) continue;
-        const found = storyLookup.get(id);
-        if (found) {
-          added.push(found);
-        } else {
-          added.push({
-            id,
-            time: Math.floor(Date.now() / 1000),
-            parent: 0,
-            hidden: false,
-            by: 'TUTTOmercatoWEB',
-            text: '',
-            url: `https://www.tuttomercatoweb.com/?id=${id}`,
-            title: `TUTTOmercatoWEB Article #${id}`,
-            type: 'story',
-          });
-        }
+      for (const item of valid) {
+        if (existingMap.has(item.id)) continue;
+        added.push(item);
+        void offlineDb.saveArticle(item as Story, favIdSetRef.current);
       }
       if (added.length > 0) {
         const next = [...added, ...favItems];
         setFavItems(next);
         storage.saveFavItems(next);
         storage.saveFavIds(next.map((x) => x.id));
+        void refreshOfflineIds();
       }
-      showToast(`Imported ${clean.length} favorite article${clean.length === 1 ? '' : 's'}.`, {
+      showToast(`Importati ${added.length} articoli preferiti (${valid.length} totali nel file).`, {
         variant: 'success',
       });
     },
-    [favItems, showToast],
+    [favItems, showToast, refreshOfflineIds, favIdSetRef],
   );
 
   const clearOfflineCache = useCallback(async () => {
@@ -328,7 +316,7 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       toggleFav,
       removeFav,
       clearFavs,
-      importFavIds,
+      importFavItems,
       offlineArticleCount,
       isOfflineCached,
       refreshOfflineIds,
@@ -358,7 +346,7 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       toggleFav,
       removeFav,
       clearFavs,
-      importFavIds,
+      importFavItems,
       offlineArticleCount,
       isOfflineCached,
       refreshOfflineIds,
