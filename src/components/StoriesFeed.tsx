@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Headphones, Loader2, RefreshCw, WifiOff, X } from 'lucide-react';
+import { AlertCircle, Archive, Headphones, Loader2, RefreshCw, WifiOff, X } from 'lucide-react';
 import type { Story, StoryType } from '../types/tmw';
 import { EMPTY_FEED_BUCKET, useApp } from '../context/AppContext';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
 import { useScrollRestoration } from '../hooks/useScrollRestoration';
 import { filterStoriesInMemory } from '../utils/formatting';
+import { PodcastArchiveModal } from './Modals';
 import { StoryTile } from './StoryTile';
 
 interface StoriesFeedProps {
@@ -47,6 +48,7 @@ export const StoriesFeed: React.FC<StoriesFeedProps> = ({ storyType, isVisible =
   const touchStartYRef = useRef<number | null>(null);
   const pullDistanceRef = useRef(0);
   const [pullDistance, setPullDistance] = useState(0);
+  const [archiveOpen, setArchiveOpen] = useState(false);
 
   useEffect(() => {
     setPullDistance(0);
@@ -171,6 +173,15 @@ export const StoriesFeed: React.FC<StoriesFeedProps> = ({ storyType, isVisible =
               </span>
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setArchiveOpen(true)}
+            title="Apri archivio episodi podcast salvati offline"
+            className="flex items-center gap-1 text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-neutral-100 cursor-pointer shrink-0"
+          >
+            <Archive className="w-3.5 h-3.5" />
+            <span>Archivio</span>
+          </button>
           <button
             type="button"
             onClick={() => void refreshFeed(storyType)}
@@ -346,6 +357,7 @@ export const StoriesFeed: React.FC<StoriesFeedProps> = ({ storyType, isVisible =
           </div>
         )}
       </div>
+      <PodcastArchiveModal open={archiveOpen} onClose={() => setArchiveOpen(false)} />
     </div>
   );
 };

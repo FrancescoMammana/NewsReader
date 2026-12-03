@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
-import { ArrowDown, ArrowUp, Copy, Plus, RotateCcw, Rss, Trash2 } from 'lucide-react';
-import { type ConfiguredFeed, DEFAULT_CONFIGURED_FEEDS } from '../../types/tmw';
+import React, { useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, Copy, Download, Plus, RotateCcw, Rss, Trash2, Upload } from 'lucide-react';
+import { type ConfiguredFeed, DEFAULT_CONFIGURED_FEEDS, type Preferences } from '../../types/tmw';
 import { useFeeds, useNavigation, usePreferences, useToasts } from '../../context/AppContext';
+import { storage } from '../../services/storage';
+import { buildFeedsOpml, normalizeFeedUrl, parseOpmlFeeds } from '../../utils/opml';
 
 export const FeedsSettingsSection: React.FC = () => {
-  const { preferences, updatePreference, accentHex } = usePreferences();
+  const { preferences, setPreferences, updatePreference, accentHex } = usePreferences();
   const { addCustomFeed, removeFeed, restoreDefaultTmwFeeds } = useFeeds();
   const { setActiveTab } = useNavigation();
   const { showToast } = useToasts();
@@ -12,12 +14,89 @@ export const FeedsSettingsSection: React.FC = () => {
   const [rssLabel, setRssLabel] = useState('');
   const [rssUrl, setRssUrl] = useState('');
   const [addingRss, setAddingRss] = useState(false);
+  const opmlInputRef = useRef<HTMLInputElement>(null);
 
   const feedMap = new Map(preferences.configuredFeeds.map((f) => [f.id, f]));
   const orderedFeeds = preferences.tabOrder
     .map((id) => feedMap.get(id))
     .filter((f): f is ConfiguredFeed => Boolean(f));
   const hasMissingTmwFeeds = DEFAULT_CONFIGURED_FEEDS.some((df) => !feedMap.has(df.id));
+
+  const handleExportOpml = () => {
+    try {
+      const xml = buildFeedsOpml(orderedFeeds.length > 0 ? orderedFeeds : preferences.configuredFeeds);
+      const blob = new Blob([xml], { type: 'text/x-opml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `newsreader-feeds-${new Date().toISOString().slice(0, 10)}.opml`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('Lista feed esportata in formato OPML', { variant: 'success' });
+    } catch {
+      showToast('Impossibile esportare il file OPML', { variant: 'error' });
+    }
+  };
+
+  const handleImportOpmlFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const parsed = parseOpmlFeeds(String(ev.target?.result || ''));
+        if (parsed.length === 0) {
+          showToast('Nessun feed RSS valido trovato nel file OPML', { variant: 'error' });
+          return;
+        }
+        let addedCount = 0;
+        const baseTs = Date.now();
+        setPreferences((prev) => {
+          const existingUrls = new Set(
+            prev.configuredFeeds.map((f) => normalizeFeedUrl(f.url || f.source)),
+          );
+          const toAdd: ConfiguredFeed[] = [];
+          parsed.forEach((item, idx) => {
+            const norm = normalizeFeedUrl(item.url);
+            if (existingUrls.has(norm)) return;
+            existingUrls.add(norm);
+            toAdd.push({
+              id: `rss_${baseTs}_${idx}`,
+              label: item.label,
+              kind: 'rss',
+              source: item.url,
+              url: item.url,
+            });
+          });
+          addedCount = toAdd.length;
+          if (toAdd.length === 0) return prev;
+          const next: Preferences = {
+            ...prev,
+            configuredFeeds: [...prev.configuredFeeds, ...toAdd],
+            tabOrder: [...prev.tabOrder, ...toAdd.map((f) => f.id)],
+          };
+          storage.savePreferences(next);
+          return next;
+        });
+        showToast(
+          addedCount > 0
+            ? `Importati ${addedCount} nuovi feed da OPML`
+            : 'Tutti i feed del file OPML sono già presenti',
+          { variant: addedCount > 0 ? 'success' : 'default' },
+        );
+      } catch {
+        showToast('Errore nella lettura del file OPML', { variant: 'error' });
+      } finally {
+        if (opmlInputRef.current) opmlInputRef.current.value = '';
+      }
+    };
+    reader.onerror = () => {
+      showToast('Impossibile leggere il file selezionato', { variant: 'error' });
+    };
+    reader.readAsText(file);
+  };
 
   const moveTab = (idx: number, dir: -1 | 1) => {
     const nextIdx = idx + dir;
@@ -165,6 +244,33 @@ export const FeedsSettingsSection: React.FC = () => {
           <span>Ripristina feed TuttoMercatoWEB predefiniti</span>
         </button>
       )}
+
+      <div className="grid grid-cols-2 gap-2 pt-1">
+        <button
+          type="button"
+          disabled={preferences.configuredFeeds.length === 0}
+          onClick={handleExportOpml}
+          className="py-2 px-3 rounded-lg border border-neutral-200 dark:border-neutral-800 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-900 flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer"
+        >
+          <Download className="w-3.5 h-3.5" />
+          <span>Esporta</span>
+        </button>
+        <input
+          ref={opmlInputRef}
+          type="file"
+          accept=".opml,.xml,text/xml,application/xml"
+          onChange={handleImportOpmlFile}
+          className="hidden"
+          id="feeds-opml-file-input"
+        />
+        <label
+          htmlFor="feeds-opml-file-input"
+          className="py-2 px-3 rounded-lg border border-neutral-200 dark:border-neutral-800 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-900 flex items-center justify-center gap-1.5 cursor-pointer"
+        >
+          <Upload className="w-3.5 h-3.5" />
+          <span>Importa</span>
+        </label>
+      </div>
     </div>
   );
 };

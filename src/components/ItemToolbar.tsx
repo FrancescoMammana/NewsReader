@@ -9,7 +9,9 @@ import {
   Minimize2,
   RefreshCw,
   Share2,
+  Square,
   Type,
+  Volume2,
 } from 'lucide-react';
 import { FONT_SIZE_OPTIONS, type FontSizeOption } from '../types/tmw';
 
@@ -24,6 +26,9 @@ interface ItemToolbarProps {
   translated: boolean;
   onToggleTranslate: () => void;
   translating: boolean;
+  speechSupported?: boolean;
+  speaking?: boolean;
+  onToggleSpeak?: () => void;
   faved: boolean;
   onToggleFav: () => void;
   onShare: () => void;
@@ -44,6 +49,9 @@ export const ItemToolbar: React.FC<ItemToolbarProps> = ({
   translated,
   onToggleTranslate,
   translating,
+  speechSupported = false,
+  speaking = false,
+  onToggleSpeak,
   faved,
   onToggleFav,
   onShare,
@@ -127,6 +135,19 @@ export const ItemToolbar: React.FC<ItemToolbarProps> = ({
         >
           <Languages className={`w-4 h-4 ${translating ? 'animate-pulse' : ''}`} />
         </button>
+
+        {speechSupported && onToggleSpeak && (
+          <button
+            type="button"
+            onClick={onToggleSpeak}
+            className="p-2 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-200 cursor-pointer"
+            style={speaking ? { color: accentHex } : undefined}
+            title={speaking ? 'Ferma lettura vocale' : 'Ascolta articolo offline'}
+            aria-label={speaking ? 'Ferma lettura vocale' : 'Ascolta articolo offline'}
+          >
+            {speaking ? <Square className="w-4 h-4 fill-current" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+        )}
 
         <button
           type="button"

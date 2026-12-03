@@ -12,6 +12,21 @@ interface ChatMessage {
   content: string;
 }
 
+const QUICK_AI_PROMPTS = [
+  {
+    label: 'Riassumi in 3 punti',
+    prompt: 'Riassumi questo articolo in 3 punti chiari ed essenziali in italiano.',
+  },
+  {
+    label: 'Fatti chiave',
+    prompt: 'Elenca i fatti, i nomi e i numeri chiave principali di questo articolo.',
+  },
+  {
+    label: 'Spiega il contesto',
+    prompt: 'Spiega in breve il contesto e le possibili conseguenze di questa notizia.',
+  },
+] as const;
+
 function detectIsForeignSource(article: Story): boolean {
   const textToCheck = `${article.url || ''} ${article.category || ''} ${article.by || ''} ${article.title || ''}`.toLowerCase();
   const domain = article.url ? new URL(article.url).hostname.toLowerCase() : '';
@@ -216,6 +231,22 @@ export const ArticleAiAssistant: React.FC<ArticleAiAssistantProps> = ({ article 
               <span>Elaborazione risposta...</span>
             </div>
           )}
+        </div>
+      )}
+
+      {messages.length === 0 && (
+        <div className="px-3 pt-2.5 pb-1 flex flex-wrap gap-1.5">
+          {QUICK_AI_PROMPTS.map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              disabled={loading}
+              onClick={() => void executePrompt(item.prompt)}
+              className="px-2.5 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950/70 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-[11px] font-medium text-neutral-700 dark:text-neutral-200 disabled:opacity-50 cursor-pointer transition-colors"
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
       )}
 

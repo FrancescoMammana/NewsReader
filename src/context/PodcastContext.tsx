@@ -45,6 +45,7 @@ export interface PodcastContextValue {
   saveAiSettings: (patch: AiRuntimeOverrides) => Promise<AiSettingsPayload>;
   resetAiSettings: () => Promise<AiSettingsPayload>;
   generateFeedPodcast: (feedId: StoryType, forceRegenerate?: boolean) => Promise<void>;
+  playSavedPodcast: (episode: PodcastEpisode) => void;
   closePodcastPlayer: () => void;
   checkPodcastStatus: () => Promise<boolean>;
 }
@@ -257,6 +258,11 @@ export const PodcastProvider: React.FC<{ children: React.ReactNode }> = ({ child
     );
   }, [aiSettings]);
 
+  const playSavedPodcast = useCallback((episode: PodcastEpisode) => {
+    setPodcastError(null);
+    setActivePodcast(episode);
+  }, []);
+
   const closePodcastPlayer = useCallback(() => {
     setActivePodcast(null);
   }, []);
@@ -411,6 +417,7 @@ export const PodcastProvider: React.FC<{ children: React.ReactNode }> = ({ child
       saveAiSettings,
       resetAiSettings,
       generateFeedPodcast,
+      playSavedPodcast,
       closePodcastPlayer,
       checkPodcastStatus,
     }),
@@ -427,6 +434,7 @@ export const PodcastProvider: React.FC<{ children: React.ReactNode }> = ({ child
       saveAiSettings,
       resetAiSettings,
       generateFeedPodcast,
+      playSavedPodcast,
       closePodcastPlayer,
       checkPodcastStatus,
     ],

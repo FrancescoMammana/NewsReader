@@ -111,6 +111,7 @@ interface AppContextValue {
   saveAiSettings: (patch: AiRuntimeOverrides) => Promise<AiSettingsPayload>;
   resetAiSettings: () => Promise<AiSettingsPayload>;
   generateFeedPodcast: (feedId: StoryType, forceRegenerate?: boolean) => Promise<void>;
+  playSavedPodcast: (episode: PodcastEpisode) => void;
   closePodcastPlayer: () => void;
   checkPodcastStatus: () => Promise<boolean>;
 }
@@ -138,8 +139,6 @@ export function useApp(): AppContextValue {
   const nav = useNavigation();
   const feedsCtx = useFeeds();
   const podcast = usePodcast();
-
-  const { importFavItems } = library;
 
   return useMemo<AppContextValue>(
     () => ({
@@ -179,7 +178,7 @@ export function useApp(): AppContextValue {
       toggleFav: library.toggleFav,
       removeFav: library.removeFav,
       clearFavs: library.clearFavs,
-      importFavItems,
+      importFavItems: library.importFavItems,
       filterKeywords: library.filterKeywords,
       addFilterKeyword: library.addFilterKeyword,
       removeFilterKeyword: library.removeFilterKeyword,
@@ -212,6 +211,7 @@ export function useApp(): AppContextValue {
       saveAiSettings: podcast.saveAiSettings,
       resetAiSettings: podcast.resetAiSettings,
       generateFeedPodcast: podcast.generateFeedPodcast,
+      playSavedPodcast: podcast.playSavedPodcast,
       closePodcastPlayer: podcast.closePodcastPlayer,
       checkPodcastStatus: podcast.checkPodcastStatus,
     }),

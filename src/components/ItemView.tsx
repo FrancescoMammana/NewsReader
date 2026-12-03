@@ -14,6 +14,50 @@ interface ItemViewProps {
   isSplitView: boolean;
 }
 
+function buildSpeechChunks(article: Story): string[] {
+  const raw = [article.title, article.subtitle, article.text]
+    .filter(Boolean)
+    .join('. ')
+    .replace(/<pre><code>[\s\S]*?<\/code><\/pre>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/[*`>#_]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!raw) return [];
+  const sentences = raw.match(/[^.!?]+[.!?]*/g) ?? [raw];
+  const chunks: string[] = [];
+  let current = '';
+  for (const s of sentences) {
+    const piece = s.trim();
+    if (!piece) continue;
+    if ((current + ' ' + piece).trim().length > 220 && current) {
+      chunks.push(current.trim());
+      current = piece;
+    } else {
+      current = `${current} ${piece}`.trim();
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
+function detectSpeechLang(article: Story, isTranslated: boolean): string {
+  if (isTranslated) return 'it-IT';
+  const sample = `${article.title || ''} ${article.text || ''}`.toLowerCase();
+  const itHits = (sample.match(/\b(che|della|degli|dello|delle|nel|nella|con|per|sono|anche|come|sul|sulla)\b/g) ?? []).length;
+  if (itHits >= 2) return 'it-IT';
+  const esHits = (sample.match(/\b(que|los|las|para|con|una|por|sobre|como)\b/g) ?? []).length;
+  if (esHits >= 3) return 'es-ES';
+  const frHits = (sample.match(/\b(les|des|une|pour|dans|avec|est|sur|qui)\b/g) ?? []).length;
+  if (frHits >= 3) return 'fr-FR';
+  const deHits = (sample.match(/\b(der|die|das|und|mit|für|auf|ist|nicht)\b/g) ?? []).length;
+  if (deHits >= 3) return 'de-DE';
+  const enHits = (sample.match(/\b(the|and|with|for|that|from|this|have|are)\b/g) ?? []).length;
+  if (enHits >= 2) return 'en-US';
+  return 'it-IT';
+}
+
 export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
   const { preferences, updatePreference, accentHex } = usePreferences();
   const { showToast } = useToasts();
@@ -37,16 +81,81 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
   const [translated, setTranslated] = useState(false);
   const [translating, setTranslating] = useState(false);
   const [translatedArticle, setTranslatedArticle] = useState<Story | null>(null);
+  const [speaking, setSpeaking] = useState(false);
+  const speechSessionRef = useRef(0);
+  const speechSupported =
+    typeof window !== 'undefined' &&
+    'speechSynthesis' in window &&
+    typeof SpeechSynthesisUtterance !== 'undefined';
+
+  const stopSpeech = () => {
+    speechSessionRef.current += 1;
+    if (speechSupported) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeaking(false);
+  };
 
   useEffect(() => {
+    stopSpeech();
     setTranslated(false);
     setTranslatedArticle(null);
     scrollContainerRef.current?.scrollTo({ top: 0 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [args]);
+
+  useEffect(() => {
+    return () => {
+      speechSessionRef.current += 1;
+      if (speechSupported) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, [speechSupported]);
 
   const article = translated && translatedArticle ? translatedArticle : rawArticle;
 
+  const handleToggleSpeak = () => {
+    if (!speechSupported) return;
+    if (speaking) {
+      stopSpeech();
+      return;
+    }
+    const chunks = buildSpeechChunks(article);
+    if (chunks.length === 0) {
+      showToast('Nessun testo da leggere ad alta voce');
+      return;
+    }
+
+    window.speechSynthesis.cancel();
+    const sessionId = speechSessionRef.current + 1;
+    speechSessionRef.current = sessionId;
+    const lang = detectSpeechLang(article, translated && Boolean(translatedArticle));
+    setSpeaking(true);
+
+    let idx = 0;
+    const speakNext = () => {
+      if (speechSessionRef.current !== sessionId) return;
+      if (idx >= chunks.length) {
+        setSpeaking(false);
+        return;
+      }
+      const utterance = new SpeechSynthesisUtterance(chunks[idx]);
+      utterance.lang = lang;
+      idx += 1;
+      utterance.onend = speakNext;
+      utterance.onerror = () => {
+        if (speechSessionRef.current === sessionId) {
+          setSpeaking(false);
+        }
+      };
+      window.speechSynthesis.speak(utterance);
+    };
+    speakNext();
+  };
+
   const handleToggleTranslate = async () => {
+    if (speaking) stopSpeech();
     if (translated) {
       setTranslated(false);
       return;
@@ -133,6 +242,9 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
         translated={translated}
         onToggleTranslate={() => void handleToggleTranslate()}
         translating={translating}
+        speechSupported={speechSupported}
+        speaking={speaking}
+        onToggleSpeak={handleToggleSpeak}
         faved={faved}
         onToggleFav={() => toggleFav(rawArticle)}
         onShare={handleShare}

@@ -232,6 +232,32 @@ export const offlineDb = {
     }
   },
 
+  async getAllPodcasts(): Promise<PodcastEpisode[]> {
+    const db = await openDb();
+    if (!db) return [];
+    try {
+      const tx = db.transaction(STORE_PODCASTS, 'readonly');
+      const all = await reqToPromise(
+        tx.objectStore(STORE_PODCASTS).getAll() as IDBRequest<PodcastEpisode[]>,
+      );
+      return all.sort((a, b) => (b.generatedAt || 0) - (a.generatedAt || 0));
+    } catch {
+      return [];
+    }
+  },
+
+  async deletePodcast(feedId: string): Promise<void> {
+    const db = await openDb();
+    if (!db) return;
+    try {
+      const tx = db.transaction(STORE_PODCASTS, 'readwrite');
+      tx.objectStore(STORE_PODCASTS).delete(feedId);
+      await txDone(tx);
+    } catch {
+      // Ignore delete errors gracefully
+    }
+  },
+
   async clearOfflineData(protectedFavIds: Set<number>): Promise<number> {
     const db = await openDb();
     if (!db) return 0;
