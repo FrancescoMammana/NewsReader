@@ -17,6 +17,7 @@ export function mergeFullArticle(base: Story, full: Story): Story {
     image: full.image || base.image,
     category: full.category || base.category,
     label: base.label || full.label,
+    translatedIt: full.translatedIt ?? base.translatedIt,
   };
 }
 

@@ -9,7 +9,7 @@ export const LogoIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-
       viewBox="0 0 512 512"
       className={className}
       style={{ backgroundColor: accentHex }}
-      aria-label="NewsReader Logo"
+      aria-label="News Reader Logo"
     >
       {/* Clean standard Sans-Serif Letter N */}
       <path

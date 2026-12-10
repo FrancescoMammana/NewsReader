@@ -92,11 +92,11 @@ export const StorageAndAboutSection: React.FC<StorageAndAboutSectionProps> = ({
             <div className="flex items-center gap-3">
               <img
                 src="/pwa-192x192.png"
-                alt="NewsReader"
+                alt="News Reader"
                 className="w-12 h-12 rounded-xl"
               />
               <div>
-                <h3 className="text-base font-bold">NewsReader · RSS &amp; News PWA</h3>
+                <h3 className="text-base font-bold">News Reader · RSS &amp; News PWA</h3>
                 <p className="text-xs text-neutral-500">v1.0.0 · Lettore Universale Offline</p>
               </div>
             </div>

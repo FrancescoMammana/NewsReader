@@ -114,7 +114,7 @@ export const PodcastPlayer: React.FC = () => {
     try {
       ms.metadata = new MediaMetadata({
         title: activePodcast.episodeTitle,
-        artist: `NewsReader Podcast · ${activePodcast.feedLabel}`,
+        artist: `News Reader Podcast · ${activePodcast.feedLabel}`,
         album: 'Rassegna Audio AI in Italiano',
       });
       for (const [action, handler] of handlers) ms.setActionHandler(action, handler);

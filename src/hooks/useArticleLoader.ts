@@ -46,6 +46,9 @@ export function useArticleLoader({ item, cacheArticleOffline }: UseArticleLoader
       if (requestIdRef.current !== reqId) return;
       if (full) {
         const merged = mergeFullArticle(item as Story, full);
+        if (!merged.translatedIt && cached?.translatedIt) {
+          merged.translatedIt = cached.translatedIt;
+        }
         setArticle(merged);
         void cacheArticleOffline(merged);
       } else if (cached) {

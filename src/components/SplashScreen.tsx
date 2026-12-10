@@ -74,14 +74,14 @@ export const SplashScreen: React.FC = () => {
   return (
     <div
       role="status"
-      aria-label="Caricamento NewsReader"
+      aria-label="Caricamento News Reader"
       className={`fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 transition-opacity duration-200 ${surfaceClass} ${
         fading ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
       style={{ '--tmw-accent': effectiveHex } as React.CSSProperties}
     >
       <LogoIcon className="w-[72px] h-[72px] rounded-2xl shadow-sm" />
-      <span className="text-sm font-semibold tracking-wide opacity-90">NewsReader</span>
+      <span className="text-sm font-semibold tracking-wide opacity-90">News Reader</span>
     </div>
   );
 };

@@ -83,6 +83,7 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
   const [translatedArticle, setTranslatedArticle] = useState<Story | null>(null);
   const [speaking, setSpeaking] = useState(false);
   const speechSessionRef = useRef(0);
+  const translateAbortRef = useRef<AbortController | null>(null);
   const speechSupported =
     typeof window !== 'undefined' &&
     'speechSynthesis' in window &&
@@ -98,6 +99,9 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
 
   useEffect(() => {
     stopSpeech();
+    translateAbortRef.current?.abort();
+    translateAbortRef.current = null;
+    setTranslating(false);
     setTranslated(false);
     setTranslatedArticle(null);
     scrollContainerRef.current?.scrollTo({ top: 0 });
@@ -105,7 +109,19 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
   }, [args]);
 
   useEffect(() => {
+    if (rawArticle.translatedIt) {
+      setTranslatedArticle({
+        ...rawArticle,
+        title: rawArticle.translatedIt.title || rawArticle.title,
+        subtitle: rawArticle.translatedIt.subtitle ?? rawArticle.subtitle,
+        text: rawArticle.translatedIt.text || rawArticle.text,
+      });
+    }
+  }, [rawArticle]);
+
+  useEffect(() => {
     return () => {
+      translateAbortRef.current?.abort();
       speechSessionRef.current += 1;
       if (speechSupported) {
         window.speechSynthesis.cancel();
@@ -156,6 +172,7 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
 
   const handleToggleTranslate = async () => {
     if (speaking) stopSpeech();
+    if (translating) return;
     if (translated) {
       setTranslated(false);
       return;
@@ -165,28 +182,53 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
       return;
     }
 
+    translateAbortRef.current?.abort();
+    const controller = new AbortController();
+    translateAbortRef.current = controller;
+
     setTranslating(true);
     try {
-      const titleTask = rawArticle.title ? translateTextClient(rawArticle.title, 'it') : Promise.resolve('');
-      const subtitleTask = rawArticle.subtitle ? translateTextClient(rawArticle.subtitle, 'it') : Promise.resolve('');
-      const textTask = rawArticle.text ? translateTextClient(rawArticle.text, 'it') : Promise.resolve('');
+      const title = rawArticle.title
+        ? await translateTextClient(rawArticle.title, 'it', 'auto', controller.signal)
+        : '';
+      const subtitle = rawArticle.subtitle
+        ? await translateTextClient(rawArticle.subtitle, 'it', 'auto', controller.signal)
+        : '';
+      const text = rawArticle.text
+        ? await translateTextClient(rawArticle.text, 'it', 'auto', controller.signal)
+        : '';
 
-      const [title, subtitle, text] = await Promise.all([titleTask, subtitleTask, textTask]);
+      if (controller.signal.aborted) return;
 
+      const translatedIt = {
+        title: title || rawArticle.title,
+        ...(subtitle || rawArticle.subtitle
+          ? { subtitle: subtitle || rawArticle.subtitle }
+          : {}),
+        text: text || rawArticle.text,
+      };
       const translatedObj: Story = {
         ...rawArticle,
-        title: title || rawArticle.title,
-        subtitle: subtitle || rawArticle.subtitle,
-        text: text || rawArticle.text,
+        ...translatedIt,
+        translatedIt,
       };
 
       setTranslatedArticle(translatedObj);
       setTranslated(true);
+      void cacheArticleOffline({ ...rawArticle, translatedIt });
       showToast('Articolo tradotto in italiano', { variant: 'success' });
-    } catch {
-      showToast('Impossibile tradurre l\'articolo in automatico.', { variant: 'error' });
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Impossibile tradurre l\'articolo in automatico.';
+      showToast(msg, { variant: 'error' });
     } finally {
-      setTranslating(false);
+      if (translateAbortRef.current === controller) {
+        translateAbortRef.current = null;
+        setTranslating(false);
+      }
     }
   };
 
@@ -201,7 +243,7 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
   const handleShare = async () => {
     const shareUrl = article.url || window.location.href;
     const shareData = {
-      title: article.title || 'NewsReader',
+      title: article.title || 'News Reader',
       text: article.subtitle || article.title || undefined,
       url: shareUrl,
     };

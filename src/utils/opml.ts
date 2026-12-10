@@ -26,7 +26,7 @@ export function buildFeedsOpml(feeds: ConfiguredFeed[]): string {
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<opml version="2.0">',
     '  <head>',
-    '    <title>NewsReader Feeds</title>',
+    '    <title>News Reader Feeds</title>',
     `    <dateCreated>${new Date().toUTCString()}</dateCreated>`,
     '  </head>',
     '  <body>',

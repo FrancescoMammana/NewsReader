@@ -130,6 +130,11 @@ export interface Item {
   label?: string;
   subtitle?: string;
   related?: Story[];
+  translatedIt?: {
+    title: string;
+    subtitle?: string;
+    text: string;
+  };
 }
 
 export interface Story extends Item {
