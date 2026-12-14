@@ -16,25 +16,33 @@ interface ItemViewProps {
 
 function buildSpeechChunks(article: Story): string[] {
   const raw = [article.title, article.subtitle, article.text]
-    .filter(Boolean)
-    .join('. ')
+    .filter((part): part is string => Boolean(part && part.trim()))
+    .map((part) => {
+      const t = part.trim();
+      return /[.!?…]$/.test(t) ? t : `${t}.`;
+    })
+    .join(' ')
     .replace(/<pre><code>[\s\S]*?<\/code><\/pre>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
+    .replace(/\(\s*https?:\/\/\S+\s*\)/g, '')
     .replace(/https?:\/\/\S+/g, ' ')
     .replace(/&nbsp;/gi, ' ')
     .replace(/&amp;/gi, '&')
     .replace(/&quot;/gi, '"')
     .replace(/&#39;|&apos;/gi, "'")
     .replace(/&lt;|&gt;/gi, ' ')
+    .replace(/\[\d+\]/g, '')
+    .replace(/\s+[—–-]\s+/g, ', ')
     .replace(/[*`>#_]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   if (!raw) return [];
-  const sentences = raw.match(/[^.!?]+[.!?]*/g) ?? [raw];
+
+  const sentences = raw.split(/(?<=[^A-Z0-9][.!?]|[.!?]{2,})\s+/);
   const chunks: string[] = [];
   let current = '';
   const pushPiece = (piece: string) => {
-    if ((current + ' ' + piece).trim().length > 200 && current) {
+    if ((current + ' ' + piece).trim().length > 360 && current) {
       chunks.push(current);
       current = piece;
     } else {
@@ -44,12 +52,19 @@ function buildSpeechChunks(article: Story): string[] {
   for (const s of sentences) {
     const piece = s.trim();
     if (!piece) continue;
-    if (piece.length <= 180) {
+    if (piece.length <= 340) {
       pushPiece(piece);
       continue;
     }
-    for (const word of piece.split(' ')) {
-      if (word) pushPiece(word);
+    const clauses = piece.split(/(?<=[,;:])\s+/);
+    for (const clause of clauses) {
+      if (clause.length <= 340) {
+        pushPiece(clause);
+      } else {
+        for (const word of clause.split(' ')) {
+          if (word) pushPiece(word);
+        }
+      }
     }
   }
   if (current) chunks.push(current);
@@ -97,7 +112,7 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
   const [translatedArticle, setTranslatedArticle] = useState<Story | null>(null);
   const [speaking, setSpeaking] = useState(false);
   const speechSessionRef = useRef(0);
-  const activeUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+  const activeUtterancesRef = useRef<SpeechSynthesisUtterance[]>([]);
   const translateAbortRef = useRef<AbortController | null>(null);
   const speechSupported =
     typeof window !== 'undefined' &&
@@ -106,7 +121,7 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
 
   const stopSpeech = () => {
     speechSessionRef.current += 1;
-    activeUtteranceRef.current = null;
+    activeUtterancesRef.current = [];
     if (speechSupported) {
       window.speechSynthesis.cancel();
     }
@@ -142,7 +157,7 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
     return () => {
       translateAbortRef.current?.abort();
       speechSessionRef.current += 1;
-      activeUtteranceRef.current = null;
+      activeUtterancesRef.current = [];
       if (speechSupported) {
         window.speechSynthesis.cancel();
       }
@@ -173,6 +188,7 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
     setSpeaking(true);
 
     let idx = 0;
+    let activeCount = 0;
     let anySpoken = false;
     let candidateIdx = 0;
     const formatSpeechError = (code?: string, hasVoices = true) => {
@@ -197,46 +213,74 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
     };
     const voices = synth.getVoices();
     const prefix = lang.split('-')[0].toLowerCase();
-    const matchedVoices = [
-      ...voices.filter((v) => v.localService && v.lang.toLowerCase().startsWith(prefix)),
-      ...voices.filter((v) => !v.localService && v.lang.toLowerCase().startsWith(prefix)),
-    ];
-    // Ordine candidati: tutte le voci compatibili, poi solo lang, poi utterance pura di sistema
+    const scoreVoice = (v: SpeechSynthesisVoice) => {
+      let score = v.localService ? 100 : 0;
+      if (v.lang.toLowerCase() === lang.toLowerCase()) score += 25;
+      if (/natural|neural|enhanced|premium|wavenet|eloquence|siri/i.test(v.name)) score += 20;
+      if (/google|microsoft|alice|federica|luca|paola|elsa|isabella|cosimo/i.test(v.name)) score += 12;
+      if (/espeak|pico|flite|festival/i.test(v.name)) score -= 30;
+      if (v.default) score += 8;
+      return score;
+    };
+    const matchedVoices = voices
+      .filter((v) => v.lang.toLowerCase().startsWith(prefix))
+      .sort((a, b) => scoreVoice(b) - scoreVoice(a));
+    // Ordine candidati: voci locali prima, poi altre compatibili, poi solo lang, poi default sistema
     const candidates: Array<{ voice: SpeechSynthesisVoice | null; useLang: boolean }> = [
       ...matchedVoices.map((voice) => ({ voice, useLang: true })),
       { voice: null, useLang: true },
       { voice: null, useLang: false },
     ];
 
-    const speakNext = () => {
-      if (speechSessionRef.current !== sessionId) return;
-      if (idx >= chunks.length) {
-        activeUtteranceRef.current = null;
+    const releaseUtterance = (u: SpeechSynthesisUtterance) => {
+      activeUtterancesRef.current = activeUtterancesRef.current.filter((item) => item !== u);
+      activeCount = Math.max(0, activeCount - 1);
+    };
+
+    const fillLookahead = () => {
+      const targetBuffer = anySpoken ? 2 : 1;
+      while (activeCount < targetBuffer && idx < chunks.length) {
+        enqueueNext();
+      }
+      if (activeCount === 0 && idx >= chunks.length) {
+        activeUtterancesRef.current = [];
         setSpeaking(false);
         if (!anySpoken) {
           showToast('Impossibile avviare la lettura vocale.', { variant: 'error' });
         }
-        return;
       }
+    };
+
+    const enqueueNext = () => {
+      if (speechSessionRef.current !== sessionId || idx >= chunks.length) return;
       const candidate = candidates[candidateIdx] ?? { voice: null, useLang: false };
       const utterance = new SpeechSynthesisUtterance(chunks[idx]);
       if (candidate.useLang) utterance.lang = lang;
       if (candidate.voice) utterance.voice = candidate.voice;
+      utterance.rate = 1.06;
+      utterance.pitch = 0.97;
 
-      activeUtteranceRef.current = utterance;
+      activeUtterancesRef.current.push(utterance);
+      activeCount += 1;
       idx += 1;
+
       utterance.onstart = () => {
-        if (speechSessionRef.current === sessionId) anySpoken = true;
+        if (speechSessionRef.current !== sessionId) return;
+        anySpoken = true;
+        fillLookahead();
       };
       utterance.onend = () => {
+        if (speechSessionRef.current !== sessionId) return;
         anySpoken = true;
-        speakNext();
+        releaseUtterance(utterance);
+        fillLookahead();
       };
       utterance.onerror = (ev) => {
         if (speechSessionRef.current !== sessionId) return;
+        releaseUtterance(utterance);
         const code = (ev as SpeechSynthesisErrorEvent | undefined)?.error;
         if (code === 'canceled' || code === 'interrupted') {
-          activeUtteranceRef.current = null;
+          activeUtterancesRef.current = [];
           setSpeaking(false);
           return;
         }
@@ -249,20 +293,23 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
           ) {
             candidateIdx += 1;
             idx = 0;
+            activeCount = 0;
+            activeUtterancesRef.current = [];
             if (synth.speaking || synth.pending) synth.cancel();
-            speakNext();
+            fillLookahead();
             return;
           }
-          activeUtteranceRef.current = null;
+          activeUtterancesRef.current = [];
           setSpeaking(false);
           showToast(formatSpeechError(code, voices.length > 0), { variant: 'error' });
           return;
         }
-        speakNext();
+        fillLookahead();
       };
       synth.speak(utterance);
     };
-    speakNext();
+
+    fillLookahead();
   };
 
   const handleToggleTranslate = async () => {
