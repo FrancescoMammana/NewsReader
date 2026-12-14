@@ -21,6 +21,11 @@ function buildSpeechChunks(article: Story): string[] {
     .replace(/<pre><code>[\s\S]*?<\/code><\/pre>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;|&gt;/gi, ' ')
     .replace(/[*`>#_]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -28,14 +33,23 @@ function buildSpeechChunks(article: Story): string[] {
   const sentences = raw.match(/[^.!?]+[.!?]*/g) ?? [raw];
   const chunks: string[] = [];
   let current = '';
+  const pushPiece = (piece: string) => {
+    if ((current + ' ' + piece).trim().length > 200 && current) {
+      chunks.push(current);
+      current = piece;
+    } else {
+      current = current ? `${current} ${piece}` : piece;
+    }
+  };
   for (const s of sentences) {
     const piece = s.trim();
     if (!piece) continue;
-    if ((current + ' ' + piece).trim().length > 220 && current) {
-      chunks.push(current.trim());
-      current = piece;
-    } else {
-      current = `${current} ${piece}`.trim();
+    if (piece.length <= 180) {
+      pushPiece(piece);
+      continue;
+    }
+    for (const word of piece.split(' ')) {
+      if (word) pushPiece(word);
     }
   }
   if (current) chunks.push(current);
@@ -83,6 +97,7 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
   const [translatedArticle, setTranslatedArticle] = useState<Story | null>(null);
   const [speaking, setSpeaking] = useState(false);
   const speechSessionRef = useRef(0);
+  const activeUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const translateAbortRef = useRef<AbortController | null>(null);
   const speechSupported =
     typeof window !== 'undefined' &&
@@ -91,6 +106,7 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
 
   const stopSpeech = () => {
     speechSessionRef.current += 1;
+    activeUtteranceRef.current = null;
     if (speechSupported) {
       window.speechSynthesis.cancel();
     }
@@ -120,9 +136,13 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
   }, [rawArticle]);
 
   useEffect(() => {
+    if (speechSupported) {
+      window.speechSynthesis.getVoices();
+    }
     return () => {
       translateAbortRef.current?.abort();
       speechSessionRef.current += 1;
+      activeUtteranceRef.current = null;
       if (speechSupported) {
         window.speechSynthesis.cancel();
       }
@@ -143,29 +163,104 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
       return;
     }
 
-    window.speechSynthesis.cancel();
+    const synth = window.speechSynthesis;
+    if (synth.speaking || synth.pending) synth.cancel();
+    if (synth.paused) synth.resume();
+
     const sessionId = speechSessionRef.current + 1;
     speechSessionRef.current = sessionId;
     const lang = detectSpeechLang(article, translated && Boolean(translatedArticle));
     setSpeaking(true);
 
     let idx = 0;
+    let anySpoken = false;
+    let candidateIdx = 0;
+    const formatSpeechError = (code?: string, hasVoices = true) => {
+      if (code === 'not-allowed') {
+        return 'Lettura vocale bloccata dal browser o dall\'anteprima: prova ad aprire in una scheda dedicata.';
+      }
+      if (code === 'synthesis-unavailable' || code === 'audio-hardware') {
+        return 'Sintesi vocale non disponibile su questo dispositivo o browser.';
+      }
+      if (code === 'synthesis-failed') {
+        return hasVoices
+          ? 'Motore vocale del dispositivo non riuscito (synthesis-failed): verifica Servizi vocali di Google nelle impostazioni Android.'
+          : 'Nessuna voce di sintesi attiva in questo browser/dispositivo (synthesis-failed).';
+      }
+      if (code === 'language-unavailable' || code === 'voice-unavailable') {
+        return 'Voce italiana non installata su questo dispositivo.';
+      }
+      if (code === 'network') {
+        return 'Servizio vocale di rete non raggiungibile.';
+      }
+      return `Impossibile avviare la lettura vocale${code ? ` (${code})` : ''}.`;
+    };
+    const voices = synth.getVoices();
+    const prefix = lang.split('-')[0].toLowerCase();
+    const matchedVoices = [
+      ...voices.filter((v) => v.localService && v.lang.toLowerCase().startsWith(prefix)),
+      ...voices.filter((v) => !v.localService && v.lang.toLowerCase().startsWith(prefix)),
+    ];
+    // Ordine candidati: tutte le voci compatibili, poi solo lang, poi utterance pura di sistema
+    const candidates: Array<{ voice: SpeechSynthesisVoice | null; useLang: boolean }> = [
+      ...matchedVoices.map((voice) => ({ voice, useLang: true })),
+      { voice: null, useLang: true },
+      { voice: null, useLang: false },
+    ];
+
     const speakNext = () => {
       if (speechSessionRef.current !== sessionId) return;
       if (idx >= chunks.length) {
+        activeUtteranceRef.current = null;
         setSpeaking(false);
+        if (!anySpoken) {
+          showToast('Impossibile avviare la lettura vocale.', { variant: 'error' });
+        }
         return;
       }
+      const candidate = candidates[candidateIdx] ?? { voice: null, useLang: false };
       const utterance = new SpeechSynthesisUtterance(chunks[idx]);
-      utterance.lang = lang;
+      if (candidate.useLang) utterance.lang = lang;
+      if (candidate.voice) utterance.voice = candidate.voice;
+
+      activeUtteranceRef.current = utterance;
       idx += 1;
-      utterance.onend = speakNext;
-      utterance.onerror = () => {
-        if (speechSessionRef.current === sessionId) {
-          setSpeaking(false);
-        }
+      utterance.onstart = () => {
+        if (speechSessionRef.current === sessionId) anySpoken = true;
       };
-      window.speechSynthesis.speak(utterance);
+      utterance.onend = () => {
+        anySpoken = true;
+        speakNext();
+      };
+      utterance.onerror = (ev) => {
+        if (speechSessionRef.current !== sessionId) return;
+        const code = (ev as SpeechSynthesisErrorEvent | undefined)?.error;
+        if (code === 'canceled' || code === 'interrupted') {
+          activeUtteranceRef.current = null;
+          setSpeaking(false);
+          return;
+        }
+        if (!anySpoken) {
+          if (
+            candidateIdx + 1 < candidates.length &&
+            code !== 'not-allowed' &&
+            code !== 'synthesis-unavailable' &&
+            code !== 'audio-hardware'
+          ) {
+            candidateIdx += 1;
+            idx = 0;
+            if (synth.speaking || synth.pending) synth.cancel();
+            speakNext();
+            return;
+          }
+          activeUtteranceRef.current = null;
+          setSpeaking(false);
+          showToast(formatSpeechError(code, voices.length > 0), { variant: 'error' });
+          return;
+        }
+        speakNext();
+      };
+      synth.speak(utterance);
     };
     speakNext();
   };
