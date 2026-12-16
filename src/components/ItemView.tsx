@@ -225,10 +225,11 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
     const scoreVoice = (v: SpeechSynthesisVoice) => {
       let score = v.localService ? 100 : 0;
       if (v.lang.toLowerCase() === lang.toLowerCase()) score += 25;
+      if (/marmalade|kokoro|pocket|kyutai|sherpa|piper/i.test(v.name)) score += 35;
       if (/natural|neural|enhanced|premium|wavenet|eloquence|siri/i.test(v.name)) score += 20;
       if (/google|microsoft|alice|federica|luca|paola|elsa|isabella|cosimo/i.test(v.name)) score += 12;
       if (/espeak|pico|flite|festival/i.test(v.name)) score -= 30;
-      if (v.default) score += 8;
+      if (v.default) score += 15;
       return score;
     };
     const matchedVoices = voices
@@ -266,8 +267,11 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
       const utterance = new SpeechSynthesisUtterance(chunks[idx]);
       if (candidate.useLang) utterance.lang = lang;
       if (candidate.voice) utterance.voice = candidate.voice;
-      utterance.rate = 1.06;
-      utterance.pitch = 0.97;
+      const isNeuralEngineVoice = Boolean(
+        candidate.voice && /marmalade|kokoro|pocket|kyutai/i.test(candidate.voice.name),
+      );
+      utterance.rate = isNeuralEngineVoice ? 1.0 : 1.06;
+      utterance.pitch = isNeuralEngineVoice ? 1.0 : 0.97;
 
       activeUtterancesRef.current.push(utterance);
       activeCount += 1;
