@@ -2,16 +2,60 @@ import express, { type Request, type Response } from 'express';
 import * as cheerio from 'cheerio';
 import {
   USER_AGENT,
+  type TmwCommentDto,
   type TmwStoryDto,
   extractArticleId,
+  extractCommentsFromFeedXml,
+  extractDiscussionFromHtml,
   extractJsonLdArticleMeta,
   htmlToReadableBlocks,
   isAllowedPublicUrl,
   resolveUrl,
+  richHtmlToText,
 } from './htmlUtils.ts';
 import { TMW_BASE, fetchTmwArticleDto } from './tmw.ts';
 
 export const rssRouter = express.Router();
+
+function normalizeUrlForCompare(raw?: string): string {
+  return (raw || '').trim().replace(/\/+$/, '');
+}
+
+async function fetchDiscussionPayload(
+  commentsUrl: string,
+): Promise<{ leadText?: string; headline?: string; comments: TmwCommentDto[] }> {
+  try {
+    const res = await fetch(commentsUrl, {
+      signal: AbortSignal.timeout(12000),
+      redirect: 'follow',
+      headers: {
+        'User-Agent': USER_AGENT,
+        Accept: 'text/html,application/xhtml+xml,application/rss+xml,application/xml;q=0.9,*/*;q=0.8',
+      },
+    });
+    if (!res.ok) return { comments: [] };
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    const raw = await res.text();
+    const looksXml =
+      contentType.includes('xml') ||
+      contentType.includes('rss') ||
+      contentType.includes('atom') ||
+      raw.trimStart().startsWith('<?xml') ||
+      raw.trimStart().startsWith('<rss') ||
+      raw.trimStart().startsWith('<feed');
+    if (looksXml) {
+      return { comments: extractCommentsFromFeedXml(raw, commentsUrl) };
+    }
+    const parsed = extractDiscussionFromHtml(raw, commentsUrl);
+    return {
+      leadText: parsed.leadText,
+      headline: parsed.headline,
+      comments: parsed.comments,
+    };
+  } catch {
+    return { comments: [] };
+  }
+}
 
 rssRouter.get('/api/rss/feed', async (req: Request, res: Response) => {
   const targetUrl = String(req.query.url || '').trim();
@@ -81,6 +125,15 @@ rssRouter.get('/api/rss/feed', async (req: Request, res: Response) => {
         rawLink = node.find('link').first().text().trim() || node.find('guid').first().text().trim();
       }
       const link = resolveUrl(targetUrl, rawLink) || targetUrl;
+
+      const rawComments = isAtom
+        ? node.find('link[rel="replies"]').first().attr('href') || ''
+        : node.find('comments').first().text().trim() ||
+          node.find('wfw\\:commentRss').first().text().trim();
+      const resolvedComments = resolveUrl(targetUrl, rawComments);
+      const commentsUrl =
+        resolvedComments && isAllowedPublicUrl(resolvedComments) ? resolvedComments : undefined;
+
       const guid = node.find(isAtom ? 'id' : 'guid').first().text().trim();
       // Derive ID from canonical article URL when available so feed and full-article endpoints share identical IDs
       const idSource = rawLink && link !== targetUrl ? link : guid || `${link}#${title}`;
@@ -121,7 +174,20 @@ rssRouter.get('/api/rss/feed', async (req: Request, res: Response) => {
         node.find('summary').first().text() ||
         '';
 
-      const parsedContent = htmlToReadableBlocks(encoded || summary, link);
+      let rawHtmlContent = encoded || summary;
+      if (commentsUrl && rawHtmlContent) {
+        const $desc = cheerio.load(`<div class="__d">${rawHtmlContent}</div>`);
+        $desc('a').each((__, a) => {
+          const href = resolveUrl(link, $desc(a).attr('href'));
+          if (href && normalizeUrlForCompare(href) === normalizeUrlForCompare(commentsUrl)) {
+            $desc(a).remove();
+          }
+        });
+        rawHtmlContent = $desc('.__d').html() || rawHtmlContent;
+      }
+
+      const parsedContent = htmlToReadableBlocks(rawHtmlContent, link);
+      const richSummaryText = rawHtmlContent ? richHtmlToText(rawHtmlContent, link) : '';
       const mediaImg =
         node.find('enclosure[type^="image"]').first().attr('url') ||
         node.find('enclosure').first().attr('url') ||
@@ -135,9 +201,10 @@ rssRouter.get('/api/rss/feed', async (req: Request, res: Response) => {
         parent: 0,
         hidden: false,
         by: author || feedTitle,
-        text: parsedContent.text,
+        text: richSummaryText || parsedContent.text,
         subtitle: parsedContent.excerpt,
         url: link,
+        ...(commentsUrl ? { commentsUrl } : {}),
         title,
         type: 'story',
         image: resolveUrl(link, mediaImg),
@@ -155,6 +222,10 @@ rssRouter.get('/api/rss/feed', async (req: Request, res: Response) => {
 
 rssRouter.get('/api/rss/article', async (req: Request, res: Response) => {
   const targetUrl = String(req.query.url || '').trim();
+  const rawCommentsUrl = String(req.query.commentsUrl || '').trim();
+  const commentsUrl =
+    rawCommentsUrl && isAllowedPublicUrl(rawCommentsUrl) ? rawCommentsUrl : undefined;
+
   if (!isAllowedPublicUrl(targetUrl)) {
     res.status(400).json({ error: 'Invalid article URL' });
     return;
@@ -170,24 +241,62 @@ rssRouter.get('/api/rss/article', async (req: Request, res: Response) => {
     return;
   }
 
+  const hasSeparateCommentsUrl = Boolean(
+    commentsUrl && normalizeUrlForCompare(commentsUrl) !== normalizeUrlForCompare(targetUrl),
+  );
+
   try {
-    const response = await fetch(targetUrl, {
-      signal: AbortSignal.timeout(12000),
-      redirect: 'follow',
-      headers: {
-        'User-Agent': USER_AGENT,
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      },
-    });
-    if (!response.ok) {
+    const [articleFetchRes, remoteDiscussionRes] = await Promise.allSettled([
+      fetch(targetUrl, {
+        signal: AbortSignal.timeout(12000),
+        redirect: 'follow',
+        headers: {
+          'User-Agent': USER_AGENT,
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        },
+      }),
+      hasSeparateCommentsUrl && commentsUrl
+        ? fetchDiscussionPayload(commentsUrl)
+        : Promise.resolve<{ leadText?: string; headline?: string; comments: TmwCommentDto[] }>({
+            comments: [],
+          }),
+    ]);
+
+    const remoteDiscussion =
+      remoteDiscussionRes.status === 'fulfilled' ? remoteDiscussionRes.value : { comments: [] };
+
+    const articleResponse = articleFetchRes.status === 'fulfilled' ? articleFetchRes.value : null;
+    if (!articleResponse || !articleResponse.ok) {
+      if (remoteDiscussion.comments.length > 0 || remoteDiscussion.leadText) {
+        const host = new URL(targetUrl).hostname.replace(/^www\./, '');
+        res.json({
+          article: {
+            id: extractArticleId(targetUrl),
+            time: Math.floor(Date.now() / 1000),
+            parent: 0,
+            hidden: false,
+            by: host,
+            text: remoteDiscussion.leadText || '',
+            url: targetUrl,
+            commentsUrl,
+            title: remoteDiscussion.headline || '',
+            type: 'story',
+            category: host,
+            comments: remoteDiscussion.comments,
+          } satisfies TmwStoryDto,
+        });
+        return;
+      }
       res.status(502).json({ error: 'Failed to fetch article' });
       return;
     }
 
-    const html = await response.text();
+    const html = await articleResponse.text();
     const $ = cheerio.load(html);
+    const samePageDiscussion = extractDiscussionFromHtml(html, targetUrl);
 
     const initialHeadline =
+      samePageDiscussion.headline ||
       $('meta[property="og:title"]').attr('content')?.trim() ||
       $('h1').first().text().replace(/\s+/g, ' ').trim() ||
       $('title').first().text().trim();
@@ -213,9 +322,11 @@ rssRouter.get('/api/rss/article', async (req: Request, res: Response) => {
     const category = jsonLd.category || initialCategory;
     const publishedTime = jsonLd.publishedTime || initialPublishedTime;
 
+    const leadSelector =
+      'section.lead .body, .lead .body, .topic-body .cooked, .selftext, .post-message, .prose, .article-content, .post-content, .entry-content, .article-body';
     const container =
-      $('.prose, .article-content, .post-content, .entry-content, .article-body').first().length > 0
-        ? $('.prose, .article-content, .post-content, .entry-content, .article-body').first().clone()
+      $(leadSelector).first().length > 0
+        ? $(leadSelector).first().clone()
         : $('article').first().length > 0
           ? $('article').first().clone()
           : $('main, [role="main"]').first().length > 0
@@ -223,13 +334,21 @@ rssRouter.get('/api/rss/article', async (req: Request, res: Response) => {
             : $('body').first().clone();
 
     container
-      .find('script, style, nav, aside, footer, header, form, iframe, ins, [class*="cookie"], [class*="banner"]')
+      .find(
+        'script, style, nav, aside, footer, header, form, iframe, ins, [class*="cookie"], [class*="banner"], section.comments, #comments, .comments-area, .comments, .comment-list, .commentlist, .comment-tree, [data-discussion], .thread-tabs, .thread-compose',
+      )
       .remove();
 
     const blocks: string[] = [];
     container.find('p, h2, h3, h4, blockquote, li, pre').each((_, el) => {
       const node = $(el);
       const tag = el.tagName?.toLowerCase();
+      if (tag === 'pre') {
+        const code = node.text().replace(/\r\n/g, '\n').trim();
+        if (code) blocks.push(`<pre><code>${code}</code></pre>`);
+        return;
+      }
+      if (node.parents('pre').length > 0) return;
       const content = node.text().replace(/\s+/g, ' ').trim();
       if (!content || content.length < 3) return;
       if (tag === 'h2' || tag === 'h3' || tag === 'h4' || tag === 'h1') {
@@ -243,8 +362,18 @@ rssRouter.get('/api/rss/article', async (req: Request, res: Response) => {
       }
     });
 
-    const bodyText = jsonLd.articleBody || Array.from(new Set(blocks)).join('\n\n') || subtitle;
+    const scrapedText = Array.from(new Set(blocks)).join('\n\n');
+    const bodyText =
+      samePageDiscussion.leadText ||
+      jsonLd.articleBody ||
+      scrapedText ||
+      remoteDiscussion.leadText ||
+      subtitle;
     const host = new URL(targetUrl).hostname.replace(/^www\./, '');
+    const comments =
+      remoteDiscussion.comments.length > 0
+        ? remoteDiscussion.comments
+        : samePageDiscussion.comments;
 
     const article: TmwStoryDto = {
       id: extractArticleId(targetUrl),
@@ -254,11 +383,13 @@ rssRouter.get('/api/rss/article', async (req: Request, res: Response) => {
       by: author || host,
       text: bodyText,
       url: targetUrl,
+      ...(commentsUrl ? { commentsUrl } : {}),
       title: headline,
       subtitle,
       type: 'story',
       image,
       category: category || host,
+      ...(comments.length > 0 ? { comments } : {}),
     };
 
     res.json({ article });

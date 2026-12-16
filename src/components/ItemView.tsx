@@ -1,11 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
-import { FONT_SIZE_OPTIONS, type FontSizeOption, type ItemScreenArgs, type Story } from '../types/tmw';
+import {
+  FONT_SIZE_OPTIONS,
+  type Comment,
+  type FontSizeOption,
+  type ItemScreenArgs,
+  type Story,
+} from '../types/tmw';
 import { useLibrary, useNavigation, usePreferences, useToasts } from '../context/AppContext';
 import { useArticleLoader } from '../hooks/useArticleLoader';
 import { formatTimestamp, getReadableUrl } from '../utils/formatting';
 import { translateTextClient } from '../services/translator';
 import { ArticleAiAssistant } from './ArticleAiAssistant';
+import { CommentTile } from './CommentTile';
 import { ItemText } from './ItemText';
 import { ItemToolbar } from './ItemToolbar';
 
@@ -111,6 +118,7 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
   const [translating, setTranslating] = useState(false);
   const [translatedArticle, setTranslatedArticle] = useState<Story | null>(null);
   const [speaking, setSpeaking] = useState(false);
+  const [collapsedCommentIds, setCollapsedCommentIds] = useState<Set<number>>(() => new Set());
   const speechSessionRef = useRef(0);
   const activeUtterancesRef = useRef<SpeechSynthesisUtterance[]>([]);
   const translateAbortRef = useRef<AbortController | null>(null);
@@ -135,6 +143,7 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
     setTranslating(false);
     setTranslated(false);
     setTranslatedArticle(null);
+    setCollapsedCommentIds(new Set());
     scrollContainerRef.current?.scrollTo({ top: 0 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [args]);
@@ -378,7 +387,70 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
     return FONT_SIZE_OPTIONS.find((f) => f.id === preferences.fontSize)?.px ?? 15;
   }, [preferences.fontSize]);
 
+  const comments = useMemo(() => rawArticle.comments ?? [], [rawArticle.comments]);
+
+  const visibleComments = useMemo(() => {
+    if (comments.length === 0) return [];
+    const rows: Array<{
+      comment: Comment;
+      index: number;
+      isCollapsed: boolean;
+      collapsedCount: number;
+    }> = [];
+    let i = 0;
+    while (i < comments.length) {
+      const current = comments[i];
+      const currentLevel = Math.max(0, current.level || 0);
+      const isCollapsed = collapsedCommentIds.has(current.id);
+      if (!isCollapsed) {
+        rows.push({ comment: current, index: i, isCollapsed: false, collapsedCount: 0 });
+        i += 1;
+        continue;
+      }
+      let j = i + 1;
+      while (j < comments.length && Math.max(0, comments[j].level || 0) > currentLevel) {
+        j += 1;
+      }
+      rows.push({
+        comment: current,
+        index: i,
+        isCollapsed: true,
+        collapsedCount: j - i - 1,
+      });
+      i = j;
+    }
+    return rows;
+  }, [comments, collapsedCommentIds]);
+
+  const rootCommentIds = useMemo(
+    () => comments.filter((c) => Math.max(0, c.level || 0) === 0).map((c) => c.id),
+    [comments],
+  );
+  const allRootsCollapsed =
+    rootCommentIds.length > 0 && rootCommentIds.every((id) => collapsedCommentIds.has(id));
+
+  const toggleCommentCollapse = (commentId: number) => {
+    setCollapsedCommentIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(commentId)) {
+        next.delete(commentId);
+      } else {
+        next.add(commentId);
+      }
+      return next;
+    });
+  };
+
+  const toggleAllRootsCollapse = () => {
+    if (allRootsCollapsed) {
+      setCollapsedCommentIds(new Set());
+    } else {
+      setCollapsedCommentIds(new Set(rootCommentIds));
+    }
+  };
+
   const domain = getReadableUrl(article.url);
+  const commentsDomain = getReadableUrl(rawArticle.commentsUrl);
   const faved = isFav(article.id);
   const offlineReady = isOfflineCached(article.id, article.url);
 
@@ -527,6 +599,66 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
             </div>
           )}
         </div>
+
+        {/* Discussion / Forum Replies */}
+        {loading && comments.length === 0 && rawArticle.commentsUrl && (
+          <div className="max-w-3xl mx-auto px-4 py-4 text-xs text-neutral-500 dark:text-neutral-400">
+            Caricamento risposte della discussione...
+          </div>
+        )}
+
+        {comments.length > 0 && (
+          <div className="max-w-3xl mx-auto border-b border-neutral-200 dark:border-neutral-800">
+            <div className="px-4 py-3 border-b border-neutral-200/80 dark:border-neutral-800/80 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs font-semibold text-neutral-700 dark:text-neutral-200 min-w-0">
+                <span>Discussione</span>
+                <span aria-hidden="true" className="text-neutral-400">
+                  ·
+                </span>
+                <span className="text-neutral-500 dark:text-neutral-400 font-medium tabular-nums">
+                  {comments.length} {comments.length === 1 ? 'risposta' : 'risposte'}
+                </span>
+              </div>
+              <div className="flex items-center gap-3 shrink-0 text-xs">
+                {rawArticle.commentsUrl && rawArticle.commentsUrl !== rawArticle.url && (
+                  <a
+                    href={rawArticle.commentsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-medium hover:underline flex items-center gap-1 whitespace-nowrap shrink-0"
+                    style={{ color: accentHex }}
+                  >
+                    <span>Apri su {commentsDomain || 'forum'}</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+                {rootCommentIds.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={toggleAllRootsCollapse}
+                    className="font-medium text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100 whitespace-nowrap shrink-0 transition-colors"
+                  >
+                    {allRootsCollapsed ? 'Espandi tutto' : 'Comprimi tutto'}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div>
+              {visibleComments.map(({ comment, index, isCollapsed, collapsedCount }) => (
+                <CommentTile
+                  key={comment.id}
+                  comment={comment}
+                  index={index}
+                  isCollapsed={isCollapsed}
+                  collapsedCount={collapsedCount}
+                  fontSizePx={activeFontSizePx}
+                  onToggleCollapse={() => toggleCommentCollapse(comment.id)}
+                />
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Related Articles */}
         {article.related && article.related.length > 0 && (

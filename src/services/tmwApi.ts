@@ -77,11 +77,13 @@ export async function fetchCustomRssFeed(
   };
 }
 
-export async function fetchTmwArticle(url: string): Promise<Story | null> {
+export async function fetchTmwArticle(url: string, commentsUrl?: string): Promise<Story | null> {
   if (!url) return null;
   const endpoint = url.startsWith('https://www.tuttomercatoweb.com')
     ? `/api/tmw/article?url=${encodeURIComponent(url)}`
-    : `/api/rss/article?url=${encodeURIComponent(url)}`;
+    : `/api/rss/article?url=${encodeURIComponent(url)}${
+        commentsUrl ? `&commentsUrl=${encodeURIComponent(commentsUrl)}` : ''
+      }`;
   try {
     const data = await fetchJson<{ article?: Story }>(endpoint);
     return data.article ?? null;

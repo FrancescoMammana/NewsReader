@@ -42,10 +42,10 @@ export function useArticleLoader({ item, cacheArticleOffline }: UseArticleLoader
 
     setLoading(!hasRichCache);
     try {
-      const full = await fetchTmwArticle(item.url);
+      const full = await fetchTmwArticle(item.url, item.commentsUrl || cached?.commentsUrl);
       if (requestIdRef.current !== reqId) return;
       if (full) {
-        const merged = mergeFullArticle(item as Story, full);
+        const merged = mergeFullArticle(cached ?? (item as Story), full);
         if (!merged.translatedIt && cached?.translatedIt) {
           merged.translatedIt = cached.translatedIt;
         }

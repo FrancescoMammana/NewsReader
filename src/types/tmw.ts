@@ -129,6 +129,8 @@ export interface Item {
   category?: string;
   label?: string;
   subtitle?: string;
+  commentsUrl?: string;
+  comments?: Comment[];
   related?: Story[];
   translatedIt?: {
     title: string;

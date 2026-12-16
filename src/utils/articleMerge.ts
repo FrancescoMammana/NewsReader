@@ -12,11 +12,16 @@ export function mergeFullArticle(base: Story, full: Story): Story {
     ...full,
     id: base.id,
     url: base.url || full.url,
+    commentsUrl: full.commentsUrl || base.commentsUrl,
     title: full.title || base.title,
     text: fullText.length >= baseText.length ? fullText : baseText,
     image: full.image || base.image,
     category: full.category || base.category,
     label: base.label || full.label,
+    comments:
+      full.comments && full.comments.length > 0
+        ? full.comments
+        : base.comments,
     translatedIt: full.translatedIt ?? base.translatedIt,
   };
 }
