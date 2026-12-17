@@ -21,6 +21,95 @@ function normalizeUrlForCompare(raw?: string): string {
   return (raw || '').trim().replace(/\/+$/, '');
 }
 
+function isEnkkAioUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    return (u.hostname === 'enkk.me' || u.hostname === 'www.enkk.me') && u.pathname.startsWith('/aio');
+  } catch {
+    return false;
+  }
+}
+
+function parseEnkkAioStories(
+  html: string,
+  targetUrl: string,
+  customLabel: string,
+): { feedTitle: string; stories: TmwStoryDto[] } {
+  const $ = cheerio.load(html);
+  const feedTitle = customLabel || $('title').first().text().trim() || 'Osservatorio AI';
+  const stories: TmwStoryDto[] = [];
+  const seenIds = new Set<number>();
+
+  $('div.it').each((_, el) => {
+    const node = $(el);
+    const linkEl = node.find('h3 a').first();
+    const link = resolveUrl(targetUrl, linkEl.attr('href') || '');
+    if (!link) return;
+
+    const titleEl = linkEl.clone();
+    titleEl.find('.src').remove();
+    const title = titleEl.text().replace(/\s+/g, ' ').trim();
+    if (!title) return;
+
+    const id = extractArticleId(link);
+    if (seenIds.has(id)) return;
+    seenIds.add(id);
+
+    const srcTitle = linkEl.find('.src').attr('title')?.trim() || '';
+    const author = srcTitle.split('·').pop()?.trim() || 'Osservatorio AI';
+    const category =
+      node.find('.marks .cat, .refs .cat').first().text().replace(/\s+/g, ' ').trim() ||
+      customLabel ||
+      feedTitle;
+
+    const arrivalSec = Number(node.attr('data-a') || '');
+    const dateAttr = node.find('time').first().attr('datetime') || '';
+    const parsedDateMs = dateAttr ? Date.parse(dateAttr) : NaN;
+    const time =
+      Number.isFinite(arrivalSec) && arrivalSec > 0
+        ? Math.floor(arrivalSec)
+        : !Number.isNaN(parsedDateMs)
+          ? Math.floor(parsedDateMs / 1000)
+          : Math.floor(Date.now() / 1000);
+
+    const summaryText = node
+      .find('.why p')
+      .map((__, p) => $(p).text().replace(/\s+/g, ' ').trim())
+      .get()
+      .filter(Boolean)
+      .join('\n\n');
+
+    const refLinks = node
+      .find('.refs a[href]')
+      .map((__, a) => {
+        const href = resolveUrl(targetUrl, $(a).attr('href'));
+        const label = $(a).text().replace(/\s+/g, ' ').trim();
+        return href && label ? `${label}: ${href}` : '';
+      })
+      .get()
+      .filter(Boolean);
+
+    stories.push({
+      id,
+      time,
+      parent: 0,
+      hidden: false,
+      by: author,
+      text: [summaryText, refLinks.length ? `Fonti: ${refLinks.join(' · ')}` : '']
+        .filter(Boolean)
+        .join('\n\n'),
+      subtitle: summaryText,
+      url: link,
+      title,
+      type: 'story',
+      category,
+      label: customLabel || feedTitle,
+    });
+  });
+
+  return { feedTitle, stories: stories.slice(0, 60) };
+}
+
 async function fetchDiscussionPayload(
   commentsUrl: string,
 ): Promise<{ leadText?: string; headline?: string; comments: TmwCommentDto[] }> {
@@ -83,6 +172,15 @@ rssRouter.get('/api/rss/feed', async (req: Request, res: Response) => {
     }
 
     const xml = await response.text();
+    if (isEnkkAioUrl(targetUrl)) {
+      const parsed = parseEnkkAioStories(xml, targetUrl, customLabel);
+      if (parsed.stories.length > 0) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+        res.json(parsed);
+        return;
+      }
+    }
+
     const $ = cheerio.load(xml, { xmlMode: true });
 
     const isAtom = $('feed > entry').length > 0;

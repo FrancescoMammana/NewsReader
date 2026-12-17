@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   ChevronDown,
   ChevronUp,
   Download,
@@ -11,6 +12,7 @@ import {
   RotateCcw,
   RotateCw,
   RefreshCw,
+  Volume2,
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
@@ -30,6 +32,7 @@ function formatAudioTime(seconds: number): string {
 export const PodcastPlayer: React.FC = () => {
   const {
     activePodcast,
+    activeArticleAudio,
     podcastGeneratingForFeed,
     generateFeedPodcast,
     closePodcastPlayer,
@@ -50,8 +53,21 @@ export const PodcastPlayer: React.FC = () => {
   const isRegeneratingCurrent =
     activePodcast !== null && podcastGeneratingForFeed === activePodcast.feedId;
 
+  const activeBlob = activePodcast?.audioBlob ?? activeArticleAudio?.audioBlob ?? null;
+  const activeKey = activePodcast
+    ? `podcast:${activePodcast.feedId}:${activePodcast.generatedAt}`
+    : activeArticleAudio
+      ? `article:${activeArticleAudio.cacheKey}:${activeArticleAudio.generatedAt}`
+      : null;
+
   useEffect(() => {
-    if (!activePodcast?.audioBlob) {
+    if (!activePodcast) {
+      setDetailsOpen(false);
+    }
+  }, [activePodcast]);
+
+  useEffect(() => {
+    if (!activeBlob) {
       setAudioUrl(null);
       setIsPlaying(false);
       setCurrentTime(0);
@@ -59,7 +75,7 @@ export const PodcastPlayer: React.FC = () => {
       return;
     }
 
-    const url = URL.createObjectURL(activePodcast.audioBlob);
+    const url = URL.createObjectURL(activeBlob);
     setAudioUrl(url);
     setCurrentTime(0);
     setDuration(0);
@@ -67,18 +83,19 @@ export const PodcastPlayer: React.FC = () => {
     return () => {
       URL.revokeObjectURL(url);
     };
-  }, [activePodcast]);
+  }, [activeBlob, activeKey]);
 
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio || !audioUrl) return;
+    audio.playbackRate = playbackRate;
     const playPromise = audio.play();
     if (playPromise && typeof playPromise.catch === 'function') {
       playPromise
         .then(() => setIsPlaying(true))
         .catch(() => setIsPlaying(false));
     }
-  }, [audioUrl]);
+  }, [audioUrl, playbackRate]);
 
   useEffect(() => {
     if (audioRef.current) {
@@ -87,7 +104,13 @@ export const PodcastPlayer: React.FC = () => {
   }, [playbackRate]);
 
   useEffect(() => {
-    if (!activePodcast || typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    if (
+      (!activePodcast && !activeArticleAudio) ||
+      typeof navigator === 'undefined' ||
+      !('mediaSession' in navigator)
+    ) {
+      return;
+    }
     const ms = navigator.mediaSession;
     const seek = (delta: number) => {
       const audio = audioRef.current;
@@ -112,11 +135,20 @@ export const PodcastPlayer: React.FC = () => {
       ],
     ];
     try {
-      ms.metadata = new MediaMetadata({
-        title: activePodcast.episodeTitle,
-        artist: `News Reader Podcast · ${activePodcast.feedLabel}`,
-        album: 'Rassegna Audio AI in Italiano',
-      });
+      ms.metadata = activePodcast
+        ? new MediaMetadata({
+            title: activePodcast.episodeTitle,
+            artist: `News Reader Podcast · ${activePodcast.feedLabel}`,
+            album: 'Rassegna Audio AI in Italiano',
+          })
+        : new MediaMetadata({
+            title: activeArticleAudio!.title,
+            artist: activeArticleAudio!.domain || 'News Reader',
+            album:
+              activeArticleAudio!.lang === 'it'
+                ? 'Articolo Audio · Italiano'
+                : 'Audio Article · English',
+          });
       for (const [action, handler] of handlers) ms.setActionHandler(action, handler);
     } catch {
       // Azioni MediaSession non supportate dal browser.
@@ -128,7 +160,7 @@ export const PodcastPlayer: React.FC = () => {
         // Ignora errori di pulizia.
       }
     };
-  }, [activePodcast]);
+  }, [activePodcast, activeArticleAudio]);
 
   const feedStoriesMap = useMemo(() => {
     if (!activePodcast) return new Map();
@@ -136,7 +168,7 @@ export const PodcastPlayer: React.FC = () => {
     return new Map(list.map((s) => [s.id, s]));
   }, [activePodcast, feeds]);
 
-  if (!activePodcast) return null;
+  if (!activePodcast && !activeArticleAudio) return null;
 
   const togglePlay = () => {
     const audio = audioRef.current;
@@ -164,12 +196,19 @@ export const PodcastPlayer: React.FC = () => {
   };
 
   const handleDownload = () => {
-    if (!audioUrl) return;
+    if (!audioUrl || !activeBlob) return;
     const a = document.createElement('a');
     a.href = audioUrl;
-    const safeSlug = activePodcast.feedLabel.toLowerCase().replace(/[^a-z0-9]+/gi, '-');
-    const ext = getAudioExtensionFromMime(activePodcast.audioBlob.type);
-    a.download = `podcast-${safeSlug || 'notiziario'}${ext}`;
+    const baseName = activePodcast
+      ? `podcast-${activePodcast.feedLabel}`
+      : `articolo-${activeArticleAudio?.title || 'audio'}`;
+    const safeSlug = baseName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/gi, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48);
+    const ext = getAudioExtensionFromMime(activeBlob.type || 'audio/wav');
+    a.download = `${safeSlug || 'audio'}${ext}`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -187,9 +226,16 @@ export const PodcastPlayer: React.FC = () => {
     }
   };
 
+  const trackTitle = activePodcast ? activePodcast.episodeTitle : activeArticleAudio!.title;
+  const trackSubtitle = activePodcast
+    ? activePodcast.feedLabel
+    : `Voce neurale · ${activeArticleAudio!.lang.toUpperCase()}${
+        activeArticleAudio!.domain ? ` · ${activeArticleAudio!.domain}` : ''
+      }`;
+
   return (
     <section
-      aria-label="Lettore Podcast AI"
+      aria-label={activePodcast ? 'Lettore Podcast AI' : 'Lettore Audio Articolo'}
       className="shrink-0 border-t border-neutral-200 dark:border-neutral-800 bg-neutral-50/95 dark:bg-neutral-900/95 backdrop-blur z-30"
     >
       {audioUrl && (
@@ -201,6 +247,7 @@ export const PodcastPlayer: React.FC = () => {
           onEnded={() => setIsPlaying(false)}
           onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
           onLoadedMetadata={(e) => {
+            e.currentTarget.playbackRate = playbackRate;
             if (Number.isFinite(e.currentTarget.duration)) {
               setDuration(e.currentTarget.duration);
             }
@@ -208,8 +255,8 @@ export const PodcastPlayer: React.FC = () => {
         />
       )}
 
-      {/* Expandable Transcript & Article List */}
-      {detailsOpen && (
+      {/* Expandable Transcript & Article List (Podcast mode) */}
+      {activePodcast && detailsOpen && (
         <div className="max-h-[45vh] overflow-y-auto border-b border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-4 py-3 space-y-4">
           <div className="max-w-4xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
@@ -254,13 +301,13 @@ export const PodcastPlayer: React.FC = () => {
 
       {/* Persistent Compact Mini-Player Bar */}
       <div className="px-3 py-2 flex items-center gap-2 sm:gap-3">
-        {/* Play / Pause (40x40 touch target) */}
+        {/* Play / Pause (44x44 mobile touch target) */}
         <button
           type="button"
           onClick={togglePlay}
           aria-label={isPlaying ? 'Pausa' : 'Riproduci'}
           title={isPlaying ? 'Pausa' : 'Riproduci'}
-          className="h-10 w-10 rounded-full flex items-center justify-center text-white shrink-0 cursor-pointer shadow-xs transition-opacity hover:opacity-90"
+          className="h-11 w-11 sm:h-10 sm:w-10 rounded-full flex items-center justify-center text-white shrink-0 cursor-pointer shadow-xs transition-opacity hover:opacity-90"
           style={{ backgroundColor: accentHex }}
         >
           {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
@@ -273,7 +320,7 @@ export const PodcastPlayer: React.FC = () => {
             onClick={() => skipBy(-15)}
             aria-label="Indietro 15 secondi"
             title="-15s"
-            className="h-9 w-9 rounded-md flex items-center justify-center text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200/70 dark:hover:bg-neutral-800 cursor-pointer"
+            className="h-10 w-10 rounded-md flex items-center justify-center text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200/70 dark:hover:bg-neutral-800 cursor-pointer"
           >
             <RotateCcw className="w-4 h-4" />
           </button>
@@ -282,7 +329,7 @@ export const PodcastPlayer: React.FC = () => {
             onClick={() => skipBy(15)}
             aria-label="Avanti 15 secondi"
             title="+15s"
-            className="h-9 w-9 rounded-md flex items-center justify-center text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200/70 dark:hover:bg-neutral-800 cursor-pointer"
+            className="h-10 w-10 rounded-md flex items-center justify-center text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200/70 dark:hover:bg-neutral-800 cursor-pointer"
           >
             <RotateCw className="w-4 h-4" />
           </button>
@@ -292,12 +339,16 @@ export const PodcastPlayer: React.FC = () => {
         <div className="flex-1 min-w-0 flex flex-col gap-0.5">
           <div className="flex items-center justify-between gap-2 min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
-              <Headphones className="w-3.5 h-3.5 shrink-0" style={{ color: accentHex }} />
+              {activePodcast ? (
+                <Headphones className="w-3.5 h-3.5 shrink-0" style={{ color: accentHex }} />
+              ) : (
+                <Volume2 className="w-3.5 h-3.5 shrink-0" style={{ color: accentHex }} />
+              )}
               <span className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 truncate">
-                {activePodcast.episodeTitle}
+                {trackTitle}
               </span>
-              <span className="hidden md:inline text-[11px] text-neutral-500 dark:text-neutral-400 shrink-0">
-                · {activePodcast.feedLabel}
+              <span className="hidden md:inline text-[11px] text-neutral-500 dark:text-neutral-400 shrink-0 truncate">
+                · {trackSubtitle}
               </span>
             </div>
             <span className="text-[11px] font-mono tabular-nums text-neutral-500 dark:text-neutral-400 shrink-0">
@@ -312,7 +363,7 @@ export const PodcastPlayer: React.FC = () => {
             step={0.1}
             value={Math.min(currentTime, duration || 1)}
             onChange={handleSeek}
-            aria-label="Avanzamento audio podcast"
+            aria-label="Avanzamento riproduzione audio"
             className="w-full h-1.5 cursor-pointer accent-current"
             style={{ color: accentHex }}
           />
@@ -324,52 +375,66 @@ export const PodcastPlayer: React.FC = () => {
             type="button"
             onClick={() => setRateIndex((i) => (i + 1) % PLAYBACK_RATES.length)}
             title="Velocità di riproduzione"
-            className="h-9 px-2 rounded-md text-xs font-mono font-semibold tabular-nums bg-neutral-200/70 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-300/70 dark:hover:bg-neutral-700 cursor-pointer"
+            className="h-10 px-2.5 rounded-md text-xs font-mono font-semibold tabular-nums whitespace-nowrap shrink-0 bg-neutral-200/70 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-300/70 dark:hover:bg-neutral-700 cursor-pointer"
           >
             {playbackRate}x
           </button>
 
-          <button
-            type="button"
-            disabled={isRegeneratingCurrent}
-            onClick={() => void generateFeedPodcast(activePodcast.feedId, true)}
-            title="Rigenera episodio con AI"
-            aria-label="Rigenera episodio con AI"
-            className="h-9 w-9 rounded-md flex items-center justify-center text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200/70 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-50"
-          >
-            {isRegeneratingCurrent ? (
-              <Loader2 className="w-4 h-4 animate-spin" style={{ color: accentHex }} />
-            ) : (
-              <RefreshCw className="w-4 h-4" />
-            )}
-          </button>
+          {activePodcast ? (
+            <button
+              type="button"
+              disabled={isRegeneratingCurrent}
+              onClick={() => void generateFeedPodcast(activePodcast.feedId, true)}
+              title="Rigenera episodio con AI"
+              aria-label="Rigenera episodio con AI"
+              className="h-10 w-10 rounded-md flex items-center justify-center text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200/70 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-50"
+            >
+              {isRegeneratingCurrent ? (
+                <Loader2 className="w-4 h-4 animate-spin" style={{ color: accentHex }} />
+              ) : (
+                <RefreshCw className="w-4 h-4" />
+              )}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => openItem({ item: activeArticleAudio!.story })}
+              title="Apri articolo"
+              aria-label="Apri articolo"
+              className="h-10 w-10 rounded-md flex items-center justify-center text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200/70 dark:hover:bg-neutral-800 cursor-pointer"
+            >
+              <BookOpen className="w-4 h-4" />
+            </button>
+          )}
 
           <button
             type="button"
             onClick={handleDownload}
             title="Scarica audio"
             aria-label="Scarica audio"
-            className="hidden sm:flex h-9 w-9 rounded-md items-center justify-center text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200/70 dark:hover:bg-neutral-800 cursor-pointer"
+            className="hidden sm:flex h-10 w-10 rounded-md items-center justify-center text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200/70 dark:hover:bg-neutral-800 cursor-pointer"
           >
             <Download className="w-4 h-4" />
           </button>
 
-          <button
-            type="button"
-            onClick={() => setDetailsOpen((o) => !o)}
-            title={detailsOpen ? 'Nascondi trascrizione' : 'Mostra trascrizione e articoli'}
-            aria-label={detailsOpen ? 'Nascondi trascrizione' : 'Mostra trascrizione e articoli'}
-            className="h-9 w-9 rounded-md flex items-center justify-center text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200/70 dark:hover:bg-neutral-800 cursor-pointer"
-          >
-            {detailsOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
-          </button>
+          {activePodcast && (
+            <button
+              type="button"
+              onClick={() => setDetailsOpen((o) => !o)}
+              title={detailsOpen ? 'Nascondi trascrizione' : 'Mostra trascrizione e articoli'}
+              aria-label={detailsOpen ? 'Nascondi trascrizione' : 'Mostra trascrizione e articoli'}
+              className="h-10 w-10 rounded-md flex items-center justify-center text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200/70 dark:hover:bg-neutral-800 cursor-pointer"
+            >
+              {detailsOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
+            </button>
+          )}
 
           <button
             type="button"
             onClick={closePodcastPlayer}
-            title="Chiudi lettore podcast"
-            aria-label="Chiudi lettore podcast"
-            className="h-9 w-9 rounded-md flex items-center justify-center text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-200/70 dark:hover:bg-neutral-800 cursor-pointer"
+            title="Chiudi lettore audio"
+            aria-label="Chiudi lettore audio"
+            className="h-10 w-10 rounded-md flex items-center justify-center text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-200/70 dark:hover:bg-neutral-800 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>

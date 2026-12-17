@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import type {
   AiRuntimeOverrides,
   AiSettingsPayload,
+  ArticleAudioTrack,
   Item,
   ItemScreenArgs,
   PodcastEpisode,
@@ -98,9 +99,10 @@ interface AppContextValue {
   ) => void;
   dismissToast: (id: number) => void;
 
-  // AI Podcast & Settings
+  // AI Podcast & Unified Audio Player
   podcastAvailable: boolean;
   activePodcast: PodcastEpisode | null;
+  activeArticleAudio: ArticleAudioTrack | null;
   podcastGeneratingForFeed: string | null;
   podcastGeneratingStage: 'script' | 'audio' | null;
   podcastError: string | null;
@@ -112,6 +114,7 @@ interface AppContextValue {
   resetAiSettings: () => Promise<AiSettingsPayload>;
   generateFeedPodcast: (feedId: StoryType, forceRegenerate?: boolean) => Promise<void>;
   playSavedPodcast: (episode: PodcastEpisode) => void;
+  playArticleAudio: (track: ArticleAudioTrack) => void;
   closePodcastPlayer: () => void;
   checkPodcastStatus: () => Promise<boolean>;
 }
@@ -201,6 +204,7 @@ export function useApp(): AppContextValue {
       dismissToast,
       podcastAvailable: podcast.podcastAvailable,
       activePodcast: podcast.activePodcast,
+      activeArticleAudio: podcast.activeArticleAudio,
       podcastGeneratingForFeed: podcast.podcastGeneratingForFeed,
       podcastGeneratingStage: podcast.podcastGeneratingStage,
       podcastError: podcast.podcastError,
@@ -212,6 +216,7 @@ export function useApp(): AppContextValue {
       resetAiSettings: podcast.resetAiSettings,
       generateFeedPodcast: podcast.generateFeedPodcast,
       playSavedPodcast: podcast.playSavedPodcast,
+      playArticleAudio: podcast.playArticleAudio,
       closePodcastPlayer: podcast.closePodcastPlayer,
       checkPodcastStatus: podcast.checkPodcastStatus,
     }),

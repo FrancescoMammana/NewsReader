@@ -7,8 +7,13 @@ import {
   type ItemScreenArgs,
   type Story,
 } from '../types/tmw';
-import { useLibrary, useNavigation, usePreferences, useToasts } from '../context/AppContext';
+import { useLibrary, useNavigation, usePodcast, usePreferences, useToasts } from '../context/AppContext';
 import { useArticleLoader } from '../hooks/useArticleLoader';
+import {
+  detectArticleSpeechLang,
+  fetchOrCacheArticleAudio,
+  prepareArticleSpeechText,
+} from '../services/articleTts';
 import { formatTimestamp, getReadableUrl } from '../utils/formatting';
 import { translateTextClient } from '../services/translator';
 import { ArticleAiAssistant } from './ArticleAiAssistant';
@@ -21,31 +26,9 @@ interface ItemViewProps {
   isSplitView: boolean;
 }
 
-function buildSpeechChunks(article: Story): string[] {
-  const raw = [article.title, article.subtitle, article.text]
-    .filter((part): part is string => Boolean(part && part.trim()))
-    .map((part) => {
-      const t = part.trim();
-      return /[.!?…]$/.test(t) ? t : `${t}.`;
-    })
-    .join(' ')
-    .replace(/<pre><code>[\s\S]*?<\/code><\/pre>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/\(\s*https?:\/\/\S+\s*\)/g, '')
-    .replace(/https?:\/\/\S+/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&lt;|&gt;/gi, ' ')
-    .replace(/\[\d+\]/g, '')
-    .replace(/\s+[—–-]\s+/g, ', ')
-    .replace(/[*`>#_]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!raw) return [];
-
-  const sentences = raw.split(/(?<=[^A-Z0-9][.!?]|[.!?]{2,})\s+/);
+function splitIntoSpeechChunks(cleanText: string): string[] {
+  if (!cleanText) return [];
+  const sentences = cleanText.split(/(?<=[^A-Z0-9][.!?]|[.!?]{2,})\s+/);
   const chunks: string[] = [];
   let current = '';
   const pushPiece = (piece: string) => {
@@ -78,26 +61,11 @@ function buildSpeechChunks(article: Story): string[] {
   return chunks;
 }
 
-function detectSpeechLang(article: Story, isTranslated: boolean): string {
-  if (isTranslated) return 'it-IT';
-  const sample = `${article.title || ''} ${article.text || ''}`.toLowerCase();
-  const itHits = (sample.match(/\b(che|della|degli|dello|delle|nel|nella|con|per|sono|anche|come|sul|sulla)\b/g) ?? []).length;
-  if (itHits >= 2) return 'it-IT';
-  const esHits = (sample.match(/\b(que|los|las|para|con|una|por|sobre|como)\b/g) ?? []).length;
-  if (esHits >= 3) return 'es-ES';
-  const frHits = (sample.match(/\b(les|des|une|pour|dans|avec|est|sur|qui)\b/g) ?? []).length;
-  if (frHits >= 3) return 'fr-FR';
-  const deHits = (sample.match(/\b(der|die|das|und|mit|für|auf|ist|nicht)\b/g) ?? []).length;
-  if (deHits >= 3) return 'de-DE';
-  const enHits = (sample.match(/\b(the|and|with|for|that|from|this|have|are)\b/g) ?? []).length;
-  if (enHits >= 2) return 'en-US';
-  return 'it-IT';
-}
-
 export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
   const { preferences, updatePreference, accentHex } = usePreferences();
   const { showToast } = useToasts();
   const { isFav, toggleFav, isOfflineCached, cacheArticleOffline } = useLibrary();
+  const { activeArticleAudio, playArticleAudio, closePodcastPlayer } = usePodcast();
   const {
     openItem,
     goBackItem,
@@ -117,27 +85,36 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
   const [translated, setTranslated] = useState(false);
   const [translating, setTranslating] = useState(false);
   const [translatedArticle, setTranslatedArticle] = useState<Story | null>(null);
-  const [speaking, setSpeaking] = useState(false);
+  const [localSpeaking, setLocalSpeaking] = useState(false);
+  const [audioLoading, setAudioLoading] = useState(false);
   const [collapsedCommentIds, setCollapsedCommentIds] = useState<Set<number>>(() => new Set());
   const speechSessionRef = useRef(0);
   const activeUtterancesRef = useRef<SpeechSynthesisUtterance[]>([]);
+  const audioAbortRef = useRef<AbortController | null>(null);
   const translateAbortRef = useRef<AbortController | null>(null);
-  const speechSupported =
+  const localSpeechSupported =
     typeof window !== 'undefined' &&
     'speechSynthesis' in window &&
     typeof SpeechSynthesisUtterance !== 'undefined';
 
-  const stopSpeech = () => {
+  const stopLocalSpeech = () => {
     speechSessionRef.current += 1;
     activeUtterancesRef.current = [];
-    if (speechSupported) {
+    if (localSpeechSupported) {
       window.speechSynthesis.cancel();
     }
-    setSpeaking(false);
+    setLocalSpeaking(false);
+  };
+
+  const stopPendingAudio = () => {
+    audioAbortRef.current?.abort();
+    audioAbortRef.current = null;
+    setAudioLoading(false);
   };
 
   useEffect(() => {
-    stopSpeech();
+    stopLocalSpeech();
+    stopPendingAudio();
     translateAbortRef.current?.abort();
     translateAbortRef.current = null;
     setTranslating(false);
@@ -160,28 +137,30 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
   }, [rawArticle]);
 
   useEffect(() => {
-    if (speechSupported) {
+    if (localSpeechSupported) {
       window.speechSynthesis.getVoices();
     }
     return () => {
       translateAbortRef.current?.abort();
+      audioAbortRef.current?.abort();
       speechSessionRef.current += 1;
       activeUtterancesRef.current = [];
-      if (speechSupported) {
+      if (localSpeechSupported) {
         window.speechSynthesis.cancel();
       }
     };
-  }, [speechSupported]);
+  }, [localSpeechSupported]);
 
   const article = translated && translatedArticle ? translatedArticle : rawArticle;
+  const isPlayingInPlayer = activeArticleAudio?.story.id === rawArticle.id;
+  const speaking = localSpeaking || isPlayingInPlayer;
 
-  const handleToggleSpeak = () => {
-    if (!speechSupported) return;
-    if (speaking) {
-      stopSpeech();
+  const startLocalSpeech = (cleanText: string, lang: string) => {
+    if (!localSpeechSupported) {
+      showToast('Sintesi vocale locale non supportata su questo browser.', { variant: 'error' });
       return;
     }
-    const chunks = buildSpeechChunks(article);
+    const chunks = splitIntoSpeechChunks(cleanText);
     if (chunks.length === 0) {
       showToast('Nessun testo da leggere ad alta voce');
       return;
@@ -193,8 +172,7 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
 
     const sessionId = speechSessionRef.current + 1;
     speechSessionRef.current = sessionId;
-    const lang = detectSpeechLang(article, translated && Boolean(translatedArticle));
-    setSpeaking(true);
+    setLocalSpeaking(true);
 
     let idx = 0;
     let activeCount = 0;
@@ -213,7 +191,7 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
           : 'Nessuna voce di sintesi attiva in questo browser/dispositivo (synthesis-failed).';
       }
       if (code === 'language-unavailable' || code === 'voice-unavailable') {
-        return 'Voce italiana non installata su questo dispositivo.';
+        return 'Voce locale richiesta non installata su questo dispositivo.';
       }
       if (code === 'network') {
         return 'Servizio vocale di rete non raggiungibile.';
@@ -235,7 +213,6 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
     const matchedVoices = voices
       .filter((v) => v.lang.toLowerCase().startsWith(prefix))
       .sort((a, b) => scoreVoice(b) - scoreVoice(a));
-    // Ordine candidati: voci locali prima, poi altre compatibili, poi solo lang, poi default sistema
     const candidates: Array<{ voice: SpeechSynthesisVoice | null; useLang: boolean }> = [
       ...matchedVoices.map((voice) => ({ voice, useLang: true })),
       { voice: null, useLang: true },
@@ -254,7 +231,7 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
       }
       if (activeCount === 0 && idx >= chunks.length) {
         activeUtterancesRef.current = [];
-        setSpeaking(false);
+        setLocalSpeaking(false);
         if (!anySpoken) {
           showToast('Impossibile avviare la lettura vocale.', { variant: 'error' });
         }
@@ -294,7 +271,7 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
         const code = (ev as SpeechSynthesisErrorEvent | undefined)?.error;
         if (code === 'canceled' || code === 'interrupted') {
           activeUtterancesRef.current = [];
-          setSpeaking(false);
+          setLocalSpeaking(false);
           return;
         }
         if (!anySpoken) {
@@ -313,7 +290,7 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
             return;
           }
           activeUtterancesRef.current = [];
-          setSpeaking(false);
+          setLocalSpeaking(false);
           showToast(formatSpeechError(code, voices.length > 0), { variant: 'error' });
           return;
         }
@@ -325,8 +302,82 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
     fillLookahead();
   };
 
+  const handleToggleSpeak = async () => {
+    if (audioLoading) {
+      stopPendingAudio();
+      return;
+    }
+    if (isPlayingInPlayer) {
+      closePodcastPlayer();
+      return;
+    }
+    if (localSpeaking) {
+      stopLocalSpeech();
+      return;
+    }
+
+    const cleanText = prepareArticleSpeechText(article);
+    if (!cleanText) {
+      showToast('Nessun testo da leggere ad alta voce');
+      return;
+    }
+
+    const { speechLang, piperLang } = detectArticleSpeechLang(
+      article,
+      translated && Boolean(translatedArticle),
+    );
+
+    if (!piperLang) {
+      startLocalSpeech(cleanText, speechLang);
+      return;
+    }
+
+    const controller = new AbortController();
+    audioAbortRef.current = controller;
+    setAudioLoading(true);
+
+    try {
+      const { audioBlob, cacheKey } = await fetchOrCacheArticleAudio({
+        article,
+        lang: piperLang,
+        text: cleanText,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+
+      playArticleAudio({
+        cacheKey,
+        story: rawArticle,
+        title: article.title || 'Articolo',
+        domain: getReadableUrl(article.url) || article.category || 'News Reader',
+        lang: piperLang,
+        audioBlob,
+        generatedAt: Date.now(),
+      });
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      if (localSpeechSupported) {
+        const reason =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Audio server non disponibile: uso voce locale.';
+        showToast(reason);
+        startLocalSpeech(cleanText, speechLang);
+      } else {
+        showToast('Impossibile generare l\'audio dell\'articolo.', { variant: 'error' });
+      }
+    } finally {
+      if (audioAbortRef.current === controller) {
+        audioAbortRef.current = null;
+        setAudioLoading(false);
+      }
+    }
+  };
+
   const handleToggleTranslate = async () => {
-    if (speaking) stopSpeech();
+    if (audioLoading) stopPendingAudio();
+    if (localSpeaking) stopLocalSpeech();
+    if (isPlayingInPlayer) closePodcastPlayer();
     if (translating) return;
     if (translated) {
       setTranslated(false);
@@ -502,9 +553,10 @@ export const ItemView: React.FC<ItemViewProps> = ({ args, isSplitView }) => {
         translated={translated}
         onToggleTranslate={() => void handleToggleTranslate()}
         translating={translating}
-        speechSupported={speechSupported}
+        speechSupported={true}
         speaking={speaking}
-        onToggleSpeak={handleToggleSpeak}
+        audioLoading={audioLoading}
+        onToggleSpeak={() => void handleToggleSpeak()}
         faved={faved}
         onToggleFav={() => toggleFav(rawArticle)}
         onShare={handleShare}

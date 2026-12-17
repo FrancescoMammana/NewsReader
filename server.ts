@@ -7,6 +7,7 @@ import { rssRouter } from './server/rss.ts';
 import { linkPreviewRouter } from './server/linkPreview.ts';
 import { aiQuestionRouter } from './server/aiQuestion.ts';
 import { pwaThemeRouter } from './server/pwaTheme.ts';
+import { ttsRouter } from './server/tts.ts';
 import { getMissingConfigMessage, type AiRuntimeOverrides } from './server/aiProvider.ts';
 import {
   getPublicAiSettingsPayload,
@@ -65,6 +66,7 @@ app.use(rssRouter);
 app.use(linkPreviewRouter);
 app.use(aiQuestionRouter);
 app.use(pwaThemeRouter);
+app.use(ttsRouter);
 
 function extractSafeAiOverrides(raw: unknown): AiRuntimeOverrides | undefined {
   if (!raw || typeof raw !== 'object') return undefined;

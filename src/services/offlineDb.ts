@@ -1,11 +1,13 @@
-import type { PodcastEpisode, Story } from '../types/tmw';
+import type { CachedArticleAudio, PodcastEpisode, Story } from '../types/tmw';
 
 const DB_NAME = 'newsreader_offline_db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_FEEDS = 'feeds';
 const STORE_ARTICLES = 'articles';
 const STORE_PODCASTS = 'podcasts';
+const STORE_ARTICLE_AUDIO = 'articleAudio';
 const MAX_NON_FAV_ARTICLES = 300;
+const MAX_CACHED_ARTICLE_AUDIO = 25;
 
 interface FeedRecord {
   id: string;
@@ -41,6 +43,10 @@ function openDb(): Promise<IDBDatabase | null> {
         }
         if (!db.objectStoreNames.contains(STORE_PODCASTS)) {
           db.createObjectStore(STORE_PODCASTS, { keyPath: 'feedId' });
+        }
+        if (!db.objectStoreNames.contains(STORE_ARTICLE_AUDIO)) {
+          const audioStore = db.createObjectStore(STORE_ARTICLE_AUDIO, { keyPath: 'key' });
+          audioStore.createIndex('savedAt', 'savedAt', { unique: false });
         }
       };
       request.onsuccess = () => resolve(request.result);
@@ -258,13 +264,51 @@ export const offlineDb = {
     }
   },
 
+  async getArticleAudio(key: string): Promise<CachedArticleAudio | null> {
+    const db = await openDb();
+    if (!db) return null;
+    try {
+      const tx = db.transaction(STORE_ARTICLE_AUDIO, 'readonly');
+      const rec = await reqToPromise(
+        tx.objectStore(STORE_ARTICLE_AUDIO).get(key) as IDBRequest<CachedArticleAudio | undefined>,
+      );
+      return rec?.audioBlob ? rec : null;
+    } catch {
+      return null;
+    }
+  },
+
+  async saveArticleAudio(entry: CachedArticleAudio): Promise<void> {
+    const db = await openDb();
+    if (!db) return;
+    try {
+      const tx = db.transaction(STORE_ARTICLE_AUDIO, 'readwrite');
+      const store = tx.objectStore(STORE_ARTICLE_AUDIO);
+      store.put(entry);
+      const all = await reqToPromise(store.getAll() as IDBRequest<CachedArticleAudio[]>);
+      if (all.length > MAX_CACHED_ARTICLE_AUDIO) {
+        const sorted = [...all].sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+        for (const old of sorted.slice(MAX_CACHED_ARTICLE_AUDIO)) {
+          if (old.key !== entry.key) store.delete(old.key);
+        }
+      }
+      await txDone(tx);
+    } catch {
+      // Ignore storage errors gracefully
+    }
+  },
+
   async clearOfflineData(protectedFavIds: Set<number>): Promise<number> {
     const db = await openDb();
     if (!db) return 0;
     try {
-      const tx = db.transaction([STORE_FEEDS, STORE_ARTICLES, STORE_PODCASTS], 'readwrite');
+      const tx = db.transaction(
+        [STORE_FEEDS, STORE_ARTICLES, STORE_PODCASTS, STORE_ARTICLE_AUDIO],
+        'readwrite',
+      );
       tx.objectStore(STORE_FEEDS).clear();
       tx.objectStore(STORE_PODCASTS).clear();
+      tx.objectStore(STORE_ARTICLE_AUDIO).clear();
       const articleStore = tx.objectStore(STORE_ARTICLES);
       const keys = await reqToPromise(articleStore.getAllKeys() as IDBRequest<IDBValidKey[]>);
       let remaining = 0;

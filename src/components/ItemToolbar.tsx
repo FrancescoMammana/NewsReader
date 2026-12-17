@@ -5,6 +5,7 @@ import {
   CircleDashed,
   Heart,
   Languages,
+  Loader2,
   Maximize2,
   Minimize2,
   RefreshCw,
@@ -28,6 +29,7 @@ interface ItemToolbarProps {
   translating: boolean;
   speechSupported?: boolean;
   speaking?: boolean;
+  audioLoading?: boolean;
   onToggleSpeak?: () => void;
   faved: boolean;
   onToggleFav: () => void;
@@ -51,6 +53,7 @@ export const ItemToolbar: React.FC<ItemToolbarProps> = ({
   translating,
   speechSupported = false,
   speaking = false,
+  audioLoading = false,
   onToggleSpeak,
   faved,
   onToggleFav,
@@ -141,11 +144,29 @@ export const ItemToolbar: React.FC<ItemToolbarProps> = ({
             type="button"
             onClick={onToggleSpeak}
             className="p-2 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-200 cursor-pointer"
-            style={speaking ? { color: accentHex } : undefined}
-            title={speaking ? 'Ferma lettura vocale' : 'Ascolta articolo offline'}
-            aria-label={speaking ? 'Ferma lettura vocale' : 'Ascolta articolo offline'}
+            style={speaking || audioLoading ? { color: accentHex } : undefined}
+            title={
+              audioLoading
+                ? 'Annulla preparazione audio'
+                : speaking
+                  ? 'Ferma ascolto articolo'
+                  : 'Ascolta articolo'
+            }
+            aria-label={
+              audioLoading
+                ? 'Annulla preparazione audio'
+                : speaking
+                  ? 'Ferma ascolto articolo'
+                  : 'Ascolta articolo'
+            }
           >
-            {speaking ? <Square className="w-4 h-4 fill-current" /> : <Volume2 className="w-4 h-4" />}
+            {audioLoading ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : speaking ? (
+              <Square className="w-4 h-4 fill-current" />
+            ) : (
+              <Volume2 className="w-4 h-4" />
+            )}
           </button>
         )}
 

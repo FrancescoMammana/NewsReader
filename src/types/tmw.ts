@@ -204,6 +204,26 @@ export interface PodcastEpisode {
   generatedAt: number;
 }
 
+export interface CachedArticleAudio {
+  key: string;
+  articleId: number;
+  lang: 'it' | 'en';
+  title: string;
+  domain: string;
+  audioBlob: Blob;
+  savedAt: number;
+}
+
+export interface ArticleAudioTrack {
+  cacheKey: string;
+  story: Story;
+  title: string;
+  domain: string;
+  lang: 'it' | 'en';
+  audioBlob: Blob;
+  generatedAt: number;
+}
+
 export type AiProviderKind = 'gemini' | 'openai';
 export type GeminiFieldKey = 'textModel' | 'audioModel' | 'voice';
 export type OpenAiFieldKey = 'textModel' | 'audioModel' | 'voice' | 'baseUrl' | 'audioFormat';

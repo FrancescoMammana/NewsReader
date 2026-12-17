@@ -11,6 +11,7 @@ import type {
   AiRuntimeOverrides,
   AiSettingsPayload,
   AiSettingsState,
+  ArticleAudioTrack,
   PodcastEpisode,
   Story,
   StoryType,
@@ -35,6 +36,7 @@ import { useToasts } from './ToastContext';
 export interface PodcastContextValue {
   podcastAvailable: boolean;
   activePodcast: PodcastEpisode | null;
+  activeArticleAudio: ArticleAudioTrack | null;
   podcastGeneratingForFeed: string | null;
   podcastGeneratingStage: 'script' | 'audio' | null;
   podcastError: string | null;
@@ -46,6 +48,7 @@ export interface PodcastContextValue {
   resetAiSettings: () => Promise<AiSettingsPayload>;
   generateFeedPodcast: (feedId: StoryType, forceRegenerate?: boolean) => Promise<void>;
   playSavedPodcast: (episode: PodcastEpisode) => void;
+  playArticleAudio: (track: ArticleAudioTrack) => void;
   closePodcastPlayer: () => void;
   checkPodcastStatus: () => Promise<boolean>;
 }
@@ -120,6 +123,7 @@ export const PodcastProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [aiSettings, setAiSettings] = useState<AiSettingsPayload | null>(null);
   const [podcastError, setPodcastError] = useState<string | null>(null);
   const [activePodcast, setActivePodcast] = useState<PodcastEpisode | null>(null);
+  const [activeArticleAudio, setActiveArticleAudio] = useState<ArticleAudioTrack | null>(null);
   const [podcastGeneratingForFeed, setPodcastGeneratingForFeed] = useState<string | null>(null);
   const [podcastGeneratingStage, setPodcastGeneratingStage] = useState<'script' | 'audio' | null>(
     null,
@@ -259,12 +263,26 @@ export const PodcastProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [aiSettings]);
 
   const playSavedPodcast = useCallback((episode: PodcastEpisode) => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
     setPodcastError(null);
+    setActiveArticleAudio(null);
     setActivePodcast(episode);
+  }, []);
+
+  const playArticleAudio = useCallback((track: ArticleAudioTrack) => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setPodcastError(null);
+    setActivePodcast(null);
+    setActiveArticleAudio(track);
   }, []);
 
   const closePodcastPlayer = useCallback(() => {
     setActivePodcast(null);
+    setActiveArticleAudio(null);
   }, []);
 
   const dismissPodcastError = useCallback(() => {
@@ -289,6 +307,7 @@ export const PodcastProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const cached = await offlineDb.getPodcast(feedId);
         if (cached && cached.storiesSignature === storiesSignature && cached.audioBlob) {
           setPodcastError(null);
+          setActiveArticleAudio(null);
           setActivePodcast(cached);
           return;
         }
@@ -385,6 +404,7 @@ export const PodcastProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
         await offlineDb.savePodcast(episode);
         setPodcastError(null);
+        setActiveArticleAudio(null);
         setActivePodcast(episode);
         showToast('Podcast in italiano pronto!', { variant: 'success' });
       } catch (err) {
@@ -407,6 +427,7 @@ export const PodcastProvider: React.FC<{ children: React.ReactNode }> = ({ child
     () => ({
       podcastAvailable,
       activePodcast,
+      activeArticleAudio,
       podcastGeneratingForFeed,
       podcastGeneratingStage,
       podcastError,
@@ -418,12 +439,14 @@ export const PodcastProvider: React.FC<{ children: React.ReactNode }> = ({ child
       resetAiSettings,
       generateFeedPodcast,
       playSavedPodcast,
+      playArticleAudio,
       closePodcastPlayer,
       checkPodcastStatus,
     }),
     [
       podcastAvailable,
       activePodcast,
+      activeArticleAudio,
       podcastGeneratingForFeed,
       podcastGeneratingStage,
       podcastError,
@@ -435,6 +458,7 @@ export const PodcastProvider: React.FC<{ children: React.ReactNode }> = ({ child
       resetAiSettings,
       generateFeedPodcast,
       playSavedPodcast,
+      playArticleAudio,
       closePodcastPlayer,
       checkPodcastStatus,
     ],
